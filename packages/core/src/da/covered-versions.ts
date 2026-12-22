@@ -83,12 +83,14 @@ export async function isCovered(
 /**
  * Deletes the received versions that a computer's own version covers, here
  * only: each computer does this by itself, so the others need not be told.
- * `compared` has the pairs that stay, so that none is compared again. Returns
- * the IDs of the deleted ones.
+ * `compared` has the pairs that stay, so that none is compared again. `next` is
+ * called before each, and can end it by throwing. Returns the IDs of the deleted
+ * ones.
  */
 export async function dropCovered(
   db: Database,
   compared: Set<string>,
+  next: () => void,
   noteIds?: string[]
 ) {
   const pairs = await db
@@ -113,6 +115,7 @@ export async function dropCovered(
   for (const pair of pairs) {
     const key = Object.values(pair).join(" ");
     if (compared.has(key)) continue;
+    next();
     const isDropped = await db.transaction(async (tx) => {
       const ids = [pair.received, pair.version];
       const sessions = await tx.noteHistory.collection.records(ids);

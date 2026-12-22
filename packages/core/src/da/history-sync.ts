@@ -356,6 +356,9 @@ export class HistorySync {
     const dropped = await dropCovered(
       this.db,
       this.compared,
+      () => {
+        if (this.stopped) throw this.cancelled;
+      },
       by && [...new Set(by.map((version) => version.noteId))]
     );
     // another computer may have an earlier text of the same five minutes, that
