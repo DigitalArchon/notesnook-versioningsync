@@ -6,6 +6,8 @@
 > It adds optional features to the Linux desktop app, each switched on in **Settings > DA Config**.
 > With every switch off it works as Notesnook does, except that:
 >
+> - it is an app of its own, **Notesnook DA**, with its own data folder, so you can use it beside the
+>   official app ([how to bring your notes over](packaging/README.md#beside-the-official-app));
 > - it never updates itself: new versions are new AppImages, from this repository's releases;
 > - theme updates are only looked for in the theme store, and applied only when you choose;
 > - signed out, it doesn't check the connection with Notesnook's server;

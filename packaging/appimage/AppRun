@@ -4,8 +4,8 @@
 # namespaces, which Ubuntu, for one, refuses to programs it has no AppArmor profile for. Upstream's
 # AppImage then runs without the sandbox and says nothing; here the user is asked.
 HERE="$(dirname "$(readlink -f "$0")")"
-APP="$HERE/usr/lib/notesnook/notesnook"
-ACCEPTED="${XDG_CONFIG_HOME:-$HOME/.config}/notesnook-da/run-without-sandbox"
+APP="$HERE/usr/lib/notesnook-da/notesnook-da"
+ACCEPTED="${XDG_CONFIG_HOME:-$HOME/.config}/Notesnook DA/run-without-sandbox"
 
 sandbox_blocked() {
     if command -v unshare >/dev/null 2>&1; then
@@ -24,7 +24,7 @@ sandbox_blocked || exec "$APP" "$@"
 
 HELP="https://github.com/DigitalArchon/notesnook-versioningsync/blob/master/packaging/README.md"
 if [ ! -e "$ACCEPTED" ]; then
-    title="Notesnook (unofficial fork)"
+    title="Notesnook DA (unofficial fork)"
     text="This system does not let Notesnook use its sandbox, which protects you if something in a note, such as a web clip, attacks the app.
 
 You can allow the sandbox instead (recommended). The steps are here:

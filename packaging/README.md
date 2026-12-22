@@ -34,6 +34,16 @@ What makes it so:
   dependency can't be applied. This build allows only the three known not to matter to the app
   ([`appimage/build.sh`](appimage/build.sh) says why), and stops at any other.
 
+## Beside the official app
+
+This is an app of its own, **Notesnook DA**, so you can keep the official app and compare the two, both
+open at once. It has its own data folder (`~/.config/Notesnook DA`), keyring entry and backup folder
+(`Documents/Notesnook DA/backups`), and leaves `nn://` links to the official app.
+
+So it starts empty. To bring your notes over, sign in to the same Notesnook account, or, without an
+account, make a backup in the official app and restore it here (Settings > Backup & export). Going back
+works the same way.
+
 ## The sandbox
 
 Electron apps contain attacks from what they display inside Chromium's sandbox. That needs user
@@ -58,7 +68,7 @@ This lets the AppImage make user namespaces, as Ubuntu's own profiles do for Chr
 restricts and allows nothing else. Then start Notesnook again.
 
 If you chose to start without the sandbox, that is remembered in
-`~/.config/notesnook-da/run-without-sandbox`. Delete the file to be asked again.
+`~/.config/Notesnook DA/run-without-sandbox`. Delete the file to be asked again.
 
 ## Making a release
 

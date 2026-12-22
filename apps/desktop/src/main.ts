@@ -256,7 +256,9 @@ app.once("ready", async () => {
   if (config.customDns) enableCustomDns();
   else disableCustomDns();
 
-  if (!MAC_APP_STORE) app.setAsDefaultProtocolClient("nn");
+  // DA fork: nn:// links stay with the official app, unless the user gives them
+  // to the fork in the desktop's settings
+  if (!MAC_APP_STORE && !IS_DA_FORK) app.setAsDefaultProtocolClient("nn");
 
   if (!isDevelopment()) registerProtocol();
   await createWindow();

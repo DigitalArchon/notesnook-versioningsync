@@ -122,19 +122,19 @@ echo "the database driver needs $newest"
 
 # AppDir layout (AppImage spec): entry point, desktop entry, icons, the app
 A="$W/AppDir"
-mkdir -p "$A/usr/lib" "$A/usr/share/applications" "$A/usr/share/doc/notesnook"
-cp -a "$U" "$A/usr/lib/notesnook"
+mkdir -p "$A/usr/lib" "$A/usr/share/applications" "$A/usr/share/doc/notesnook-da"
+cp -a "$U" "$A/usr/lib/notesnook-da"
 install -m 755 "$P/AppRun" "$A/AppRun"
-sed "s/@VERSION@/$VERSION/" "$P/notesnook.desktop" > "$A/notesnook.desktop"
-grep -qx "X-AppImage-Version=$VERSION" "$A/notesnook.desktop"
-desktop-file-validate "$A/notesnook.desktop"
-ln -s ../../../notesnook.desktop "$A/usr/share/applications/notesnook.desktop"
+sed "s/@VERSION@/$VERSION/" "$P/notesnook-da.desktop" > "$A/notesnook-da.desktop"
+grep -qx "X-AppImage-Version=$VERSION" "$A/notesnook-da.desktop"
+desktop-file-validate "$A/notesnook-da.desktop"
+ln -s ../../../notesnook-da.desktop "$A/usr/share/applications/notesnook-da.desktop"
 for size in 16 24 32 48 64 128 256 512; do
-    install -D -m 644 "assets/icons/${size}x$size.png" "$A/usr/share/icons/hicolor/${size}x$size/apps/notesnook.png"
+    install -D -m 644 "assets/icons/${size}x$size.png" "$A/usr/share/icons/hicolor/${size}x$size/apps/notesnook-da.png"
 done
-install -m 644 assets/icons/256x256.png "$A/notesnook.png"
-ln -s notesnook.png "$A/.DirIcon"
-install -m 644 "$W/src/LICENSE" "$A/usr/share/doc/notesnook/LICENSE"
+install -m 644 assets/icons/256x256.png "$A/notesnook-da.png"
+ln -s notesnook-da.png "$A/.DirIcon"
+install -m 644 "$W/src/LICENSE" "$A/usr/share/doc/notesnook-da/LICENSE"
 
 # Nothing in the image may name the folders it was built in, or hold an update feed.
 if named="$(grep -rlaF -e "$W/" -e /opt/node -e "$HOME" "$A")"; then

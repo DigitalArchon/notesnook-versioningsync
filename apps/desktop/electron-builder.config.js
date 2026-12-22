@@ -29,12 +29,14 @@ const buildFiles = [
   `!${buildRoot}/build/*.png`
 ];
 
-const productName = process.env.NN_PRODUCT_NAME || "Notesnook";
-const appId = process.env.NN_APP_ID || "org.streetwriters.notesnook";
+// DA fork: an app of its own beside the official one. The product name is also
+// the name of its data folder (~/.config/Notesnook DA) and keyring entry.
+const productName = process.env.NN_PRODUCT_NAME || "Notesnook DA";
+const appId = process.env.NN_APP_ID || "au.com.digitalarchon.notesnook";
 const outputDir = process.env.NN_OUTPUT_DIR || "output";
 const linuxExecutableName = process.env.NN_PRODUCT_NAME
   ? process.env.NN_PRODUCT_NAME.toLowerCase().replace(/\s+/g, "-")
-  : "notesnook";
+  : "notesnook-da";
 const year = new Date().getFullYear();
 const isBeta = pkg.version.includes("-beta");
 
@@ -233,6 +235,7 @@ module.exports = {
   // DA fork: no app-update.yml, so electron-updater has no feed to fetch
   extraResources: ["./assets/**"],
   extraMetadata: {
+    productName,
     main: path.join(buildRoot, "build", "electron.js")
   },
   directories: {

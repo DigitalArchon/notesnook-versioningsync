@@ -1,25 +1,25 @@
 [Desktop Entry]
 Type=Application
-Name=Notesnook
+Name=Notesnook DA
 GenericName=Notes
 Comment=Your private note taking space (unofficial fork by Digital Archon)
-Exec=notesnook %U
-Icon=notesnook
+Exec=notesnook-da %U
+Icon=notesnook-da
 Categories=Office;
 MimeType=x-scheme-handler/nn;
-StartupWMClass=Notesnook
+StartupWMClass=Notesnook DA
 Terminal=false
 Actions=new-note;new-notebook;new-reminder;
 X-AppImage-Version=@VERSION@
 
 [Desktop Action new-note]
 Name=New note
-Exec=notesnook new note
+Exec=notesnook-da new note
 
 [Desktop Action new-notebook]
 Name=New notebook
-Exec=notesnook new notebook
+Exec=notesnook-da new notebook
 
 [Desktop Action new-reminder]
 Name=New reminder
-Exec=notesnook new reminder
+Exec=notesnook-da new reminder
