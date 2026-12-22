@@ -17,6 +17,7 @@ You should have received a copy of the GNU General Public License
 along with this program.  If not, see <http://www.gnu.org/licenses/>.
 */
 
+import { createHash } from "crypto";
 import { EventEmitter } from "events";
 import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "fs/promises";
 import { tmpdir } from "os";
@@ -104,6 +105,49 @@ test("cancelling while a reply is pending closes that connection and ignores the
     [member.id]
   );
   peers.stop();
+});
+
+test("a pack of an exchange that broke off goes once it is replaced", async () => {
+  const account = "a".repeat(32);
+  const at = join(dir, ...LAYOUT, account, member.id);
+  const packs = new Packs(dir, me.id);
+  const name = (n: number) =>
+    `${n}-${createHash("sha256")
+      .update(String(n))
+      .digest("hex")
+      .slice(0, 24)}.nnh`;
+  const wire = (...answers: (number | Promise<number>)[]) =>
+    ({
+      receiveBytes: async () => {
+        if (!answers.length) throw new Error("It broke off.");
+        return Buffer.from(String(await answers.shift()));
+      }
+    } as any);
+  const index = (seq: number, ...packs: number[]) => ({
+    [account]: { [member.id]: { seq, packs: packs.map(name) } }
+  });
+  const sync = async (theirs: any, from: any) => {
+    await packs.receive(from, await packs.lacking(theirs));
+    await packs.settle(theirs);
+  };
+  const have = async () =>
+    (await readdir(at)).filter((file) => file.endsWith(".nnh")).sort();
+
+  await sync(index(1, 1), wire(1));
+  await expect(sync(index(2, 1, 2, 3), wire(2))).rejects.toThrow("broke off");
+  expect(await have()).toEqual([name(1), name(2)]);
+  await sync(index(3, 1, 4), wire(4));
+  expect(await have()).toEqual([name(1), name(4)]);
+
+  // what another exchange is still fetching isn't taken from it
+  let last!: (n: number) => void;
+  const newer = sync(index(5, 5, 6), wire(5, new Promise((r) => (last = r))));
+  await vi.waitFor(async () => expect(await have()).toContain(name(5)));
+  await sync(index(4, 4), wire());
+  expect(await have()).toEqual([name(4), name(5)]);
+  last(6);
+  await newer;
+  expect(await have()).toEqual([name(5), name(6)]);
 });
 
 test("removing the last peer cancels scheduled sync", async () => {

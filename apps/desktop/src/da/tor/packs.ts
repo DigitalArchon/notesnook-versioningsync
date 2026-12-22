@@ -51,6 +51,8 @@ const MOST = 20_000;
  */
 export class Packs {
   private readonly root: string;
+  /** Files other exchanges are just fetching, by path: how many of them. */
+  private readonly coming = new Map<string, number>();
   constructor(folder: string, private readonly own: string) {
     this.root = path.join(folder, ...LAYOUT);
   }
@@ -105,11 +107,13 @@ export class Packs {
         if (!index.packs.every((name) => have.includes(name))) return;
         await this.save(account, computer, index);
         const kept = new Set(index.packs);
-        // Another exchange can already be downloading a newer index. Only
-        // retire files that belonged to the index we actually replaced.
-        for (const name of known.packs)
-          if (!kept.has(name))
-            await rm(path.join(folder, name), { force: true });
+        // One of an exchange that broke off, and since replaced, goes too. What
+        // another exchange is fetching stays: it may be of a newer index.
+        for (const name of have) {
+          const file = path.join(folder, name);
+          if (!kept.has(name) && !this.coming.has(file))
+            await rm(file, { force: true });
+        }
       });
     }
   }
@@ -129,13 +133,26 @@ export class Packs {
 
   async receive(wire: Wire, wanted: Wanted[]) {
     let count = 0;
-    for (const [account, computer, name] of wanted) {
-      const bytes = await wire.receiveBytes();
-      // a pack's name has its hash: a damaged one is asked for again later
-      const hash = createHash("sha256").update(bytes).digest("hex");
-      if (!name.endsWith(`-${hash.slice(0, 24)}.nnh`)) continue;
-      await put(path.join(this.at(account, computer), name), bytes);
-      count++;
+    const files = wanted.map(([account, computer, name]) =>
+      path.join(this.at(account, computer), name)
+    );
+    for (const file of files)
+      this.coming.set(file, (this.coming.get(file) || 0) + 1);
+    try {
+      for (const file of files) {
+        const bytes = await wire.receiveBytes();
+        // a pack's name has its hash: a damaged one is asked for again later
+        const hash = createHash("sha256").update(bytes).digest("hex");
+        if (!file.endsWith(`-${hash.slice(0, 24)}.nnh`)) continue;
+        await put(file, bytes);
+        count++;
+      }
+    } finally {
+      for (const file of files) {
+        const others = (this.coming.get(file) || 1) - 1;
+        if (others) this.coming.set(file, others);
+        else this.coming.delete(file);
+      }
     }
     return count;
   }
