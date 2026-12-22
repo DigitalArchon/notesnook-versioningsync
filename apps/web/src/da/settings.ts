@@ -105,6 +105,14 @@ export const DAConfigSettings: SettingsGroup[] = [
         "Clearer search results",
         "Each note found stands on its own, with a large title and how many " +
           "matches it has. The matches are indented under it, three at first."
+      ),
+      feature(
+        "fullerHistory",
+        "Fuller version history",
+        "Also keeps versions of notes you edit on your phone and other " +
+          'devices, marked "received". A note locked or permanently deleted ' +
+          "on another device loses its history here too, and versions of " +
+          "locked notes stay readable when you change the vault password."
       )
     ]
   }

@@ -27,7 +27,8 @@ import Config from "../utils/config";
  */
 const DEFAULTS = {
   clearLists: false,
-  clearSearch: false
+  clearSearch: false,
+  fullerHistory: false
 };
 
 export type DAFeatures = typeof DEFAULTS;

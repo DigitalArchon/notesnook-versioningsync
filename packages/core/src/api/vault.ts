@@ -23,6 +23,7 @@ import { EVENTS } from "../common.js";
 import { isCipher } from "../utils/crypto.js";
 import { Note, NoteContent } from "../types.js";
 import { logger } from "../logger.js";
+import { ReceivedHistory } from "../da/received-history.js";
 
 export const VAULT_ERRORS = {
   noVault: "ERR_NO_VAULT",
@@ -128,6 +129,11 @@ export default class Vault {
             noteId,
             newPassword,
             `${Date.now()}`
+          );
+          await new ReceivedHistory(this.db).changeVaultPassword(
+            noteId,
+            oldPassword,
+            newPassword
           );
         } catch (e) {
           logger.error(e, `Could not decrypt content of note ${noteId}`);

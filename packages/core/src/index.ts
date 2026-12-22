@@ -44,6 +44,7 @@ export * from "./api/circle.js";
 export { VAULT_ERRORS } from "./api/vault.js";
 export type { SyncOptions } from "./api/sync/index.js";
 export { sanitizeTag } from "./collections/tags.js";
+export { isReceivedSession } from "./da/received-history.js";
 export { default as DataURL } from "./utils/dataurl.js";
 export { type ResolveInternalLink } from "./content-types/tiptap.js";
 export type * from "./api/wrapped.js";

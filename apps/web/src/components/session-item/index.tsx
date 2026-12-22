@@ -18,7 +18,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 */
 
 import { getFormattedHistorySessionDate } from "@notesnook/common";
-import { HistorySession } from "@notesnook/core";
+import { HistorySession, isReceivedSession } from "@notesnook/core";
 import { Flex, Text } from "@theme-ui/components";
 import TimeAgo from "../time-ago";
 import { Lock } from "../icons";
@@ -64,6 +64,14 @@ export function SessionItem(props: SessionItemProps) {
           flexShrink: 0
         }}
       >
+        {isReceivedSession(session.id) && (
+          <Text
+            sx={{ mr: 1 }}
+            title="Made on another device, and brought by sync"
+          >
+            received
+          </Text>
+        )}
         {session.locked && <Lock size={14} data-test-id="locked" />}
         <TimeAgo live datetime={session.dateModified} locale={"en_short"} />
       </Flex>

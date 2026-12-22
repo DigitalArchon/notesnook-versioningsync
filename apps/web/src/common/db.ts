@@ -26,6 +26,7 @@ import { generatePassword } from "../utils/password-generator";
 import { deriveKey, useKeyStore } from "../interfaces/key-store";
 import { hosts, SubscriptionPlan, SubscriptionStatus } from "@notesnook/core";
 import Config from "../utils/config";
+import { useDAFeatures } from "../da/features";
 import { FileStorage } from "../interfaces/fs";
 
 function getHostUrl(hostUrl: keyof typeof hosts, defaultUrl: string) {
@@ -106,6 +107,7 @@ async function initializeDatabase(persistence: DatabasePersistence) {
       const limit = await getFeatureLimit(getFeature("maxNoteVersions"));
       return typeof limit.caption === "number" ? limit.caption : undefined;
     },
+    daFullerHistory: () => useDAFeatures.getState().fullerHistory,
     batchSize: 100
   });
 

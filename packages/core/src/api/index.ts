@@ -102,6 +102,8 @@ type Options = {
   fs: IFileStorage;
   compressor: () => Promise<ICompressor>;
   maxNoteVersions: () => Promise<number | undefined>;
+  /** DA fork: "Fuller version history" (da/received-history) */
+  daFullerHistory?: () => boolean;
   batchSize: number;
 };
 

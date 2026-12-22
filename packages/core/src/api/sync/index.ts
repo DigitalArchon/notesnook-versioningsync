@@ -28,6 +28,7 @@ import Constants from "../../utils/constants.js";
 import Collector from "./collector.js";
 import { type HubConnection } from "@microsoft/signalr";
 import Merger, { handleInboxItems } from "./merger.js";
+import { ReceivedHistory } from "../../da/received-history.js";
 import { AutoSync } from "./auto-sync.js";
 import { logger } from "../../logger.js";
 import { Mutex } from "async-mutex";
@@ -158,8 +159,10 @@ export class Sync {
   devices;
   private conflictedNoteIds: string[] = [];
   private uncachedAttachments: DownloadableFile[] = [];
+  private receivedHistory;
 
   constructor(private readonly db: Database) {
+    this.receivedHistory = new ReceivedHistory(db);
     this.collector = new Collector(db);
     this.merger = new Merger(db);
     this.autoSync = new AutoSync(db, 1000);
@@ -248,6 +251,8 @@ export class Sync {
         await this.connection?.invoke("RequestFetchV3", deviceId);
       } else throw error;
     }
+
+    await this.receivedHistory.finish();
 
     if (this.conflictedNoteIds.length > 0) {
       await this.db
@@ -446,9 +451,8 @@ export class Sync {
     // in between and get overwritten by a merge based on a stale local item
     const items = await this.db.transaction(async (tx) => {
       const collection = tx[collectionType].collection;
-      const localItems = await collection.records(
-        chunk.items.map((i) => i.id)
-      );
+      const localItems = await collection.records(chunk.items.map((i) => i.id));
+      this.receivedHistory.collect(itemType, deserialized, localItems);
       let items: (MaybeDeletedItem<Item> | undefined)[] = [];
       if (itemType === "content") {
         items = deserialized.map((item) =>
@@ -472,6 +476,7 @@ export class Sync {
       await collection.put(items as any);
       return items;
     });
+    await this.receivedHistory.save();
 
     if (itemType === "note" || itemType === "content") {
       items.forEach((item) =>
