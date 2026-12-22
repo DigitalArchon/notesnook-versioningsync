@@ -18,8 +18,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 */
 
 import { expect, test, vi } from "vitest";
-import { createTestDatabase, delay } from "../utils/index.js";
-import { HistorySync, HistoryTransport } from "../../src/da/history-sync.js";
+import { delay } from "../utils/index.js";
+import { HistorySync } from "../../src/da/history-sync.js";
 import {
   accountFolder,
   derivePackKey,
@@ -28,147 +28,22 @@ import {
 import { CURRENT_DATABASE_VERSION } from "../../src/common.js";
 import { makeSessionContentId } from "../../src/utils/id.js";
 import { KEY_VERSION } from "../../src/api/sync/types.js";
-import type Database from "../../src/api/index.js";
-
-const USER = { id: "user-1", email: "someone@example.com" };
-const KEY = {
-  key: "bm90IGEgcmVhbCBrZXksIG9ubHkgZm9yIHRlc3Rz",
-  salt: "c2FsdA=="
-};
-const p = (text: string) => `<p>${text}</p>`;
-
-/** A folder kept the same on every computer, as DA Drive or Syncthing would. */
-class Folder {
-  files = new Map<string, Uint8Array>();
-  removed: string[] = [];
-  for(device: string): HistoryTransport {
-    return {
-      list: async (account) =>
-        [...this.files.keys()]
-          .map((path) => path.split("/"))
-          .filter(([a]) => a === account)
-          .map(([, device, name]) => ({ device, name })),
-      read: async (account, from, name) => {
-        const file = this.files.get(`${account}/${from}/${name}`);
-        if (!file) throw new Error("ENOENT");
-        return file;
-      },
-      write: async (account, name, bytes) => {
-        this.files.set(`${account}/${device}/${name}`, bytes);
-      },
-      remove: async (account, name) => {
-        this.removed.push(name);
-        this.files.delete(`${account}/${device}/${name}`);
-      }
-    };
-  }
-  of = (device: string) =>
-    [...this.files.keys()].filter((path) => path.split("/")[1] === device);
-}
-
-async function computer(
-  folder: Folder,
-  id: string,
-  options: {
-    key?: { key: string; salt: string };
-    user?: any;
-    name?: string;
-  } = {}
-) {
-  const db = createTestDatabase() as unknown as Database;
-  await db.init();
-  vi.spyOn(db.user, "getUser").mockResolvedValue((options.user || USER) as any);
-  const keys = vi
-    .spyOn(db.user, "getDataEncryptionKeys")
-    .mockResolvedValue([
-      { version: KEY_VERSION.DEK, key: options.key || KEY }
-    ] as any);
-  const sync = new HistorySync(db, folder.for(id), {
-    id,
-    name: options.name || id
-  });
-  return { db, sync, id, keys };
-}
-type Computer = Awaited<ReturnType<typeof computer>>;
-
-async function write(
-  { db }: Computer,
-  noteId: string,
-  sessionId: string,
-  text: string,
-  title = "Trip"
-) {
-  await db.notes.add({
-    id: noteId,
-    title,
-    sessionId,
-    content: { type: "tiptap", data: p(text) }
-  });
-  await delay(3); // versions are ordered by time
-}
-async function texts({ db }: Computer, noteId: string) {
-  const sessions = await db.noteHistory
-    .get(noteId)
-    .items(undefined, { sortBy: "dateModified", sortDirection: "asc" });
-  return Promise.all(
-    sessions.map(async (s) =>
-      String((await db.noteHistory.content(s.id))?.data).replace(/<[^>]*>/g, "")
-    )
-  );
-}
-/** What ordinary sync brings: the changed items, through the real merge. */
-async function receive(
-  { db }: Computer,
-  type: "note" | "content",
-  ...items: any[]
-) {
-  const decrypt = vi
-    .spyOn(db.storage(), "decryptMulti")
-    .mockResolvedValueOnce(items.map((item) => JSON.stringify(item)));
-  await db.syncer.sync.processChunk(
-    {
-      type,
-      count: items.length,
-      items: items.map(({ id }) => ({
-        id,
-        v: CURRENT_DATABASE_VERSION
-      })) as any
-    },
-    [{ version: KEY_VERSION.LEGACY, key: {} as any }],
-    { type: "full" }
-  );
-  decrypt.mockRestore();
-  await (db.syncer.sync as any).receivedHistory.finish();
-}
-/** A note as another computer gets it: deleted, if it is local-only here. */
-async function sendNote(from: Computer, to: Computer, id: string) {
-  const note = (await from.db.notes.collection.records([id]))[id] as any;
-  const { dateModified } = note;
-  await receive(
-    to,
-    "note",
-    note.localOnly ? { id, deleted: true, dateModified } : { ...note }
-  );
-}
-/** All versions in the folder: whose pack they are in, and what is in them. */
-async function inFolder(folder: Folder) {
-  const account = await accountFolder(USER.id);
-  const key = await derivePackKey(KEY as any);
-  const packs = await Promise.all(
-    [...folder.files].map(async ([path, bytes]) => {
-      const [, device, name] = path.split("/");
-      const pack = await openPack(bytes, name, device, account, [key]);
-      return pack.versions.map((version) => ({ ...version, device }));
-    })
-  );
-  return packs.flat();
-}
-const runAll = async (...computers: Computer[]) => {
-  for (let round = 0; round < 2; round++)
-    for (const c of computers) await c.sync.run();
-};
-const NOTE = "6b2aaa23f61b0dca8d9d3ed3";
-const OTHER = "6b2aaa23f61b0dca8d9d3ed4";
+import {
+  USER,
+  KEY,
+  p,
+  Folder,
+  computer,
+  Computer,
+  write,
+  texts,
+  receive,
+  sendNote,
+  inFolder,
+  runAll,
+  NOTE,
+  OTHER
+} from "./computers.js";
 
 test("versions made on each computer reach the others, once", async () => {
   const folder = new Folder();
