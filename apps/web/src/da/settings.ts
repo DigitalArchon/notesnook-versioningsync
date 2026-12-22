@@ -124,8 +124,9 @@ export const DAConfigSettings: SettingsGroup[] = [
             'as well when it syncs here, marked "received".',
           "It works on its own, from the moment you turn it on. What it keeps " +
             "stays on this computer, unless you also sync version history " +
-            "below. Several edits made while this computer was off usually " +
-            "arrive as one version.",
+            "below. As for what you type here, there is one version for every " +
+            "five minutes of editing. Edits made while this computer was off " +
+            "usually arrive as one.",
           "Locking a note on another device removes its readable versions " +
             "here, and deleting it permanently clears its history. Locked " +
             "versions still open after you change the vault password."

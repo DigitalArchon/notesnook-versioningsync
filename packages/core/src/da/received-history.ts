@@ -30,8 +30,11 @@ import {
 } from "../types.js";
 import { isCipher } from "../utils/crypto.js";
 import { makeSessionContentId } from "../utils/id.js";
+import { isCovered, parse, withoutBlockIds } from "./covered-versions.js";
 
 const RECEIVED = "_received-";
+/** As long as Notesnook's own editor goes on writing to one version. */
+const PERIOD = 5 * 60 * 1000;
 
 /** Whether a version came from another device, not from this one's editor. */
 export function isReceivedSession(sessionId: string) {
@@ -55,8 +58,10 @@ type Received = {
  *
  * Upstream makes versions only from edits in this device's own editor. This
  * also keeps the ones sync brings, so edits made on a phone have a history
- * here. A received version's ID comes from the synced version itself, so two
- * computers that received the same edit make the same one.
+ * here. A phone sends the note at every pause in typing, so there is one
+ * version for each five minutes of it, as in Notesnook's own editor: more would
+ * soon push all older ones over the plan's limit. The ID comes from the time of
+ * the edit, so computers that received it make the same version.
  *
  * It also makes history follow a note that is locked or permanently deleted on
  * another device (upstream clears history only on the device that did it), and
@@ -164,9 +169,11 @@ export class ReceivedHistory {
     // what is replaced may itself have been received, and not be in history
     if (!(await isInHistory(this.db, noteId, local.data)))
       await this.add(noteId, local, this.titles.get(noteId)?.previous ?? title);
-    this.kept.set(noteId, await this.add(noteId, remote, title));
+    const id = await this.add(noteId, remote, title);
+    if (id) this.kept.set(noteId, id);
   }
 
+  /** Returns the version's ID, unless there is a newer or a better one. */
   private async add(
     noteId: string,
     content: Pick<
@@ -175,10 +182,8 @@ export class ReceivedHistory {
     >,
     title: string
   ) {
-    const id = `${noteId}${RECEIVED}${content.dateModified}`;
-    if (await this.db.noteHistory.collection.exists(id)) return id;
-
     const date = content.dateEdited || content.dateModified;
+    const id = `${noteId}${RECEIVED}${Math.floor(date / PERIOD) * PERIOD}`;
     const session: HistorySession = {
       type: "session",
       id,
@@ -201,10 +206,24 @@ export class ReceivedHistory {
       dateCreated: date,
       dateModified: date
     };
-    // put() keeps the dates as they are, unlike upsert()
-    await this.db.noteHistory.sessionContent.collection.put([sessionContent]);
-    await this.db.noteHistory.collection.put([session]);
-    return id;
+    return await this.db.transaction(async (tx) => {
+      const existing = await tx.noteHistory.collection.get(id);
+      if (existing && existing.dateModified >= date)
+        return existing.dateModified === date ? id : undefined;
+      if (await isCovered(tx, noteId, content.data, date)) return;
+      if (existing) {
+        // a revision belongs to the text that was encrypted again
+        const revisions = (await tx.kv().read("daHistoryRevisions")) || {};
+        if (revisions[id]) {
+          delete revisions[id];
+          await tx.kv().write("daHistoryRevisions", revisions);
+        }
+      }
+      // put() keeps the dates as they are, unlike upsert()
+      await tx.noteHistory.sessionContent.collection.put([sessionContent]);
+      await tx.noteHistory.collection.put([session]);
+      return id;
+    });
   }
 
   /**
@@ -340,7 +359,9 @@ export async function isInHistory(
     .select("sessioncontent.data")
     .execute();
   return latest.some(
-    (version) => !!version.data && sameData(parse(version.data), data)
+    (version) =>
+      !!version.data &&
+      sameData(parse(version.data) as ContentItem["data"], data)
   );
 }
 
@@ -352,19 +373,4 @@ function sameData(a: ContentItem["data"], b: ContentItem["data"]) {
   if (isCipher(a) || isCipher(b))
     return isCipher(a) && isCipher(b) && a.cipher === b.cipher;
   return withoutBlockIds(a) === withoutBlockIds(b);
-}
-
-/** Core gives paragraphs IDs as it stores a note, but not in its versions. */
-function withoutBlockIds(html: string) {
-  return html.replace(/ data-block-id="[^"]*"/g, "");
-}
-
-/** Encrypted content is stored as JSON. */
-function parse(data: ContentItem["data"]): ContentItem["data"] {
-  if (typeof data !== "string" || !data.startsWith("{")) return data;
-  try {
-    return JSON.parse(data);
-  } catch {
-    return data;
-  }
 }

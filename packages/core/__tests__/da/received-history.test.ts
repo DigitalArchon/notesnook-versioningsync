@@ -19,6 +19,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 import { expect, test, vi } from "vitest";
 import { databaseTest } from "../utils/index.js";
+import { isOnlyAddedTo } from "../../src/da/covered-versions.js";
 import { isReceivedSession } from "../../src/da/received-history.js";
 import { CURRENT_DATABASE_VERSION } from "../../src/common.js";
 import { KEY_VERSION } from "../../src/api/sync/types.js";
@@ -397,4 +398,103 @@ test("a rolled-back batch leaves no versions for the next fetch", async () => {
     p("one"),
     p("kept")
   ]);
+});
+
+const MINUTE = 60 * 1000;
+
+test("typing on another device gives a version for each five minutes, not for each pause", async () => {
+  const db = await setup();
+  db.options.maxNoteVersions = async () => 10;
+  const { id, content } = await syncedNote(db);
+  for (let i = 1; i <= 5; i++)
+    await receive(db, "content", edit(content, `day ${i}`, i * 24 * HOUR));
+
+  const start = Math.ceil(content.dateEdited / HOUR + 200) * HOUR;
+  let text = "";
+  for (let second = 0; second < 15 * 60; second += 10) {
+    text += ` word${second}`;
+    const after = start + second * 1000 - content.dateEdited;
+    await receive(db, "content", edit(content, text, after));
+  }
+  await endFetch(db);
+  await db.noteHistory.cleanup();
+
+  const kept = await versions(db, id);
+  expect(kept.map((v) => v.dateModified - start).slice(-3)).toEqual(
+    [5, 10, 15].map((minutes) => minutes * MINUTE - 10 * 1000)
+  );
+  expect(kept.at(-1)?.data).toBe(p(text));
+  // the older ones are still there
+  expect(kept.slice(0, -3).map((v) => v.data)).toEqual([
+    p("one"),
+    ...[1, 2, 3, 4, 5].map((i) => p(`day ${i}`))
+  ]);
+});
+
+test("within five minutes the newest text stays, whatever arrives last", async () => {
+  const db = await setup();
+  const { id, content } = await syncedNote(db);
+  const start = Math.ceil(content.dateEdited / HOUR + 1) * HOUR;
+  const at = (text: string, seconds: number) =>
+    edit(content, text, start + seconds * 1000 - content.dateEdited);
+  await receive(db, "content", at("first", 10));
+  await receive(db, "content", at("second", 20));
+  // as from another computer, which got a later one
+  const session = (await db.noteHistory.get(id).items()).find(
+    (v) => v.dateModified === start + 20 * 1000
+  )!;
+  await db.noteHistory.collection.put([
+    { ...session, dateModified: start + 60 * 1000 }
+  ]);
+  await receive(db, "content", at("third", 30));
+  expect((await versions(db, id)).map((v) => v.data)).toEqual([
+    p("one"),
+    p("second")
+  ]);
+});
+
+test("a received version of a note unlocked again isn't marked as encrypted anew", async () => {
+  const db = await setup();
+  const { id, content } = await syncedNote(db);
+  const start = Math.ceil(content.dateEdited / HOUR + 1) * HOUR;
+  const after = start - content.dateEdited;
+  await receive(db, "content", edit(content, "first", after));
+  const { id: received } = (await versions(db, id)).at(-1)!;
+  await db.kv().write("daHistoryRevisions", {
+    [received]: { revision: 1, local: true },
+    other: { revision: 2, local: false }
+  });
+  await receive(db, "content", edit(content, "second", after + 1000));
+  expect(await db.kv().read("daHistoryRevisions")).toEqual({
+    other: { revision: 2, local: false }
+  });
+});
+
+test.each([
+  ["", "a", true],
+  ["<p>a</p>", "<p>a</p>", true],
+  ["<p>one tw</p>", "<p>one two</p>", true],
+  ["<p>one tw</p><p>end</p>", "<p>one two three</p><p>end</p>", true],
+  ["<p>b</p>", "<p>a</p><p>b</p><p>c</p>", true],
+  ['<p data-block-id="1">a</p>', '<p data-block-id="2">a b</p>', true],
+  ["<p>one two</p>", "<p>one</p>", false],
+  ["<p>yes</p>", "<p>no, never</p>", false],
+  ["<p>o tw end</p>", "<p>one two end</p>", false],
+  ["<p>not now</p>", "<p>now</p>", false],
+  ["<p>b a</p>", "<p>a b</p>", false],
+  ['<li class="checked">a</li>', "<li>a</li>", false],
+  ['<img data-hash="1"><p>a</p>', "<p>a</p>", false],
+  ["a b c", "", false]
+])("%s became %s by additions only: %s", (before, after, expected) => {
+  expect(isOnlyAddedTo(before, after)).toBe(expected);
+});
+
+test("comparing two long texts takes no noticeable time", () => {
+  const text = (word: string) =>
+    Array.from({ length: 50000 }, (_, i) => `${word}${i % 7}`).join(" ");
+  const start = performance.now();
+  expect(isOnlyAddedTo(text("a") + " x", text("a"))).toBe(false);
+  expect(isOnlyAddedTo("x " + text("a"), text("a"))).toBe(false);
+  expect(isOnlyAddedTo(text("a"), text("a") + " b")).toBe(true);
+  expect(performance.now() - start).toBeLessThan(1500);
 });

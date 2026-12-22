@@ -23,6 +23,7 @@ import { logger } from "../logger.js";
 import { ContentType, HistorySession, SessionContentItem } from "../types.js";
 import { isCipher } from "../utils/crypto.js";
 import { makeSessionContentId } from "../utils/id.js";
+import { dropCovered, isCovered } from "./covered-versions.js";
 import {
   recordHistoryDeletions,
   recordedHistoryDeletions
@@ -93,8 +94,13 @@ type State = {
   readAgain?: boolean;
   /** Notes that were local-only or deleted here when a pack was read. */
   skipped?: Record<string, string[]>;
-  /** Received versions in others' packs, with their revisions: once is enough. */
-  held?: Record<string, Record<string, number>>;
+  /** Notes that were locked here when a pack with readable versions was read. */
+  unread?: Record<string, string[]>;
+  /**
+   * Received versions in others' packs, with their dates and revisions: once is
+   * enough. Earlier builds, where the date was in the ID, have revisions only.
+   */
+  held?: Record<string, Record<string, number | [number, number]>>;
   published: Record<string, number>;
   packs: { name: string; keyId: string; ids: string[]; hasMarkers?: true }[];
   /** Which markers this computer's marker pack has. */
@@ -122,6 +128,8 @@ export class HistorySync {
   /** How many of the recorded deletions this run has taken up. */
   private recorded = 0;
   private userId?: string;
+  /** Received versions that stay beside a computer's own: see dropCovered. */
+  private readonly compared = new Set<string>();
   private readonly cancelled = new Error("History sync stopped.");
 
   private async check() {
@@ -240,20 +248,25 @@ export class HistorySync {
     const present = new Set(listed.map((p) => `${p.device}/${p.name}`));
     const peers = (state.peerWithdrawals ??= {});
     const skipped = (state.skipped ??= {});
+    const unread = (state.unread ??= {});
     const held = (state.held ??= {});
     const before = new Set(Object.values(peers).flat());
-    for (const known of [state.read, peers, skipped, held])
+    for (const known of [state.read, peers, skipped, unread, held])
       for (const path of Object.keys(known))
         if (!present.has(path)) delete known[path];
     if (state.readAgain) state.read = {};
     delete state.readAgain;
     // a note skipped in a pack may be back by now, as ordinary sync and this
-    // one arrive in any order
-    for (const [path, ids] of Object.entries(skipped)) {
-      if ((await excludedNotes(this.db, ids)).size === ids.length) continue;
-      delete skipped[path];
-      delete state.read[path];
-    }
+    // one arrive in any order; and one that was locked may be unlocked
+    for (const [paths, find] of [
+      [skipped, excludedNotes],
+      [unread, lockedNotes]
+    ] as const)
+      for (const [path, ids] of Object.entries(paths)) {
+        if ((await find(this.db, ids)).size === ids.length) continue;
+        delete paths[path];
+        delete state.read[path];
+      }
     // A folder change, switching to Tor, or a lost pack invalidates the
     // publication record. Only reconcile after a successful listing.
     state.packs = state.packs.filter((pack) => {
@@ -263,6 +276,8 @@ export class HistorySync {
       return false;
     });
     const own = new Set(state.packs.map((pack) => pack.name));
+    // what was typed here since the last run can cover received versions
+    await this.dropCovered(state);
 
     for (const { device, name } of listed) {
       const path = `${device}/${name}`;
@@ -288,7 +303,14 @@ export class HistorySync {
             ];
           else peers[path] = pack.withdrawn;
         }
-        result.received += await this.takeIn(versions, state, isOwn);
+        const left = { skipped: new Set<string>(), unread: new Set<string>() };
+        // first the versions that computers made: they can cover received ones
+        const [received, made] = [true, false].map((isReceived) =>
+          versions.filter((v) => isReceivedSession(v.id) === isReceived)
+        );
+        result.received += await this.takeIn(made, state, isOwn, left);
+        if (made.length) await this.dropCovered(state, made);
+        result.received += await this.takeIn(received, state, isOwn, left);
         if (isOwn)
           // written by this computer before it signed out, or just before it
           // stopped: it goes on from there
@@ -305,15 +327,11 @@ export class HistorySync {
         else {
           state.read[path] =
             pack.access?.length && !this.shared ? true : "complete";
-          const left = await excludedNotes(
-            this.db,
-            versions.map((v) => v.noteId)
-          );
-          if (left.size) skipped[path] = [...left];
-          const received = versions.filter((v) => isReceivedSession(v.id));
+          if (left.skipped.size) skipped[path] = [...left.skipped];
+          if (left.unread.size) unread[path] = [...left.unread];
           if (received.length)
             held[path] = Object.fromEntries(
-              received.map((v) => [v.id, v.revision || 0])
+              received.map((v) => [v.id, [v.dateModified, v.revision || 0]])
             );
           state.names[device] = pack.device.name;
         }
@@ -334,10 +352,23 @@ export class HistorySync {
     return result;
   }
 
+  private async dropCovered(state: State, by?: PackedVersion[]) {
+    const dropped = await dropCovered(
+      this.db,
+      this.compared,
+      by && [...new Set(by.map((version) => version.noteId))]
+    );
+    // another computer may have an earlier text of the same five minutes, that
+    // was left alone for the one now gone
+    for (const [path, versions] of Object.entries(state.held || {}))
+      if (dropped.some((id) => id in versions)) delete state.read[path];
+  }
+
   private async takeIn(
     versions: PackedVersion[],
     state: State,
-    isOwn: boolean
+    isOwn: boolean,
+    left: { skipped: Set<string>; unread: Set<string> }
   ) {
     const isDeleted = deletions(state.markers);
     let taken = 0;
@@ -354,13 +385,16 @@ export class HistorySync {
           ...ids.map(withoutDevice)
         ]);
         const noteIds = batch.map((v) => v.noteId);
-        const locked = await this.lockedNotes(tx, noteIds);
+        const locked = await lockedNotes(tx, noteIds);
         const excluded = await excludedNotes(tx, noteIds);
         const sessions: HistorySession[] = [];
         const contents: SessionContentItem[] = [];
         for (const version of batch) {
           const id = this.rowId(version.id);
-          if (excluded.has(version.noteId)) continue;
+          if (excluded.has(version.noteId)) {
+            left.skipped.add(version.noteId);
+            continue;
+          }
           const revision = version.revision || 0;
           if (isOwn) {
             state.published[id] = version.dateModified;
@@ -369,7 +403,10 @@ export class HistorySync {
           if (isDeleted(version.id, version.noteId, version.dateModified))
             continue;
           // a note locked here keeps no readable version, wherever it was made
-          if (locked.has(version.noteId) && !version.locked) continue;
+          if (locked.has(version.noteId) && !version.locked) {
+            left.unread.add(version.noteId);
+            continue;
+          }
           const existing = here[id];
           if (
             existing &&
@@ -380,6 +417,16 @@ export class HistorySync {
             continue;
           const twin = here[withoutDevice(id)];
           if (!existing && twin && twin.dateModified === version.dateModified)
+            continue;
+          if (
+            isReceivedSession(id) &&
+            (await isCovered(
+              tx,
+              version.noteId,
+              version.data as SessionContentItem["data"],
+              version.dateModified
+            ))
+          )
             continue;
           if (revision || revisions[id]) {
             if (revision) revisions[id] = { revision, local: isOwn };
@@ -418,17 +465,6 @@ export class HistorySync {
       });
     }
     return taken;
-  }
-
-  private async lockedNotes(db: Database, noteIds: string[]) {
-    const rows = await db
-      .sql()
-      .selectFrom("content")
-      .where("noteId", "in", [...new Set(noteIds)])
-      .where("locked", "==", true)
-      .select("noteId")
-      .execute();
-    return new Set(rows.map((row) => row.noteId));
   }
 
   /** Deletes here what a marker, from any computer, says is deleted. */
@@ -536,13 +572,20 @@ export class HistorySync {
       )
       .map((parent) => parent.id)
       .sort();
-    const elsewhere = new Map<string, number>();
-    for (const pack of Object.values(state.held || {}))
-      for (const [id, revision] of Object.entries(pack))
-        elsewhere.set(id, Math.max(revision, elsewhere.get(id) ?? 0));
-    const isElsewhere = (id: string) =>
+    // with another date it is another text: one that is no version here, or it
+    // would have replaced this one
+    const elsewhere = Object.values(state.held || {});
+    const isElsewhere = (id: string, dateModified: number) =>
       !(id in state.published) &&
-      (elsewhere.get(id) ?? -1) >= (revisions[id]?.revision || 0);
+      elsewhere.some((pack) => {
+        if (!(id in pack)) return false;
+        const held = pack[id];
+        const [date, revision] =
+          typeof held === "number" ? [dateModified, held] : held;
+        return (
+          date === dateModified && revision >= (revisions[id]?.revision || 0)
+        );
+      });
     const current = new Map(
       rows
         .filter(
@@ -550,7 +593,7 @@ export class HistorySync {
             !excluded.has(row.noteId as string) &&
             (!deviceOfSession(row.id) || revisions[row.id]?.local) &&
             (row.locked || !locked.has(row.noteId as string)) &&
-            !isElsewhere(row.id)
+            !isElsewhere(row.id, row.dateModified as number)
         )
         .map((row) => [row.id, row.dateModified as number])
     );
@@ -762,6 +805,21 @@ async function excludedNotes(db: Database, ids: string[]) {
     for (const note of notes) excluded.add(note.id);
   }
   return excluded;
+}
+
+async function lockedNotes(db: Database, ids: string[]) {
+  const locked = new Set<string>();
+  for (const batch of chunks([...new Set(ids)], 100)) {
+    const rows = await db
+      .sql()
+      .selectFrom("content")
+      .where("noteId", "in", batch)
+      .where("locked", "==", true)
+      .select("noteId")
+      .execute();
+    for (const row of rows) locked.add(row.noteId as string);
+  }
+  return locked;
 }
 
 const withoutDevice = (id: string) => id.replace(/_from-[a-z0-9]+-/, "_");
