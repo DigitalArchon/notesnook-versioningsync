@@ -20,7 +20,13 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 import Database from "../api/index.js";
 import { isCipher } from "../utils/crypto.js";
 import { FilteredSelector, SQLCollection } from "../database/sql-collection.js";
-import { HistorySession, isDeleted, Note, NoteContent } from "../types.js";
+import {
+  ContentItem,
+  HistorySession,
+  isDeleted,
+  Note,
+  NoteContent
+} from "../types.js";
 import { makeSessionContentId } from "../utils/id.js";
 import { logger } from "../logger.js";
 import { sql } from "@streetwriters/kysely";
@@ -205,13 +211,37 @@ export class NoteHistory implements ICollection {
     });
   }
 
-  async restore(sessionId: string) {
-    const session = await this.collection.get(sessionId);
-    if (!session || isDeleted(session)) return;
+  /**
+   * DA fork: `shown` is the version as the user saw it. History sync may have
+   * written a later state of it since, or removed it: what was seen is restored.
+   */
+  async restore(
+    sessionId: string,
+    shown?: Pick<ContentItem, "noteId" | "type" | "data" | "dateModified"> & {
+      title?: string;
+    }
+  ) {
+    const stored = await this.collection.get(sessionId);
+    const isSame =
+      !!stored &&
+      !isDeleted(stored) &&
+      (!shown || stored.dateModified === shown.dateModified);
+    const session = isSame ? stored : shown;
+    if (!session) return;
 
-    const content = await this.sessionContent.get(session.sessionContentId);
+    const content = isSame
+      ? await this.sessionContent.get(stored.sessionContentId)
+      : shown;
     const note = await this.db.notes.note(session.noteId);
     if (!note || !content) return;
+    if (
+      !isSame &&
+      !isCipher(content.data) &&
+      (await this.db.content.findByNoteId(note.id))?.locked
+    )
+      throw new Error(
+        "The note has been locked since this version was opened."
+      );
 
     if (isCipher(content.data)) {
       const sessionId = `${Date.now()}`;

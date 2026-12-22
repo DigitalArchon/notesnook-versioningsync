@@ -36,6 +36,7 @@ import { getFormattedDate } from "@notesnook/common";
 import { diff } from "diffblazer";
 import { strings } from "@notesnook/intl";
 import { escapeUTF8 } from "entities";
+import { showToast } from "../../utils/toast";
 
 type DiffViewerProps = { session: ConflictedEditorSession | DiffEditorSession };
 function DiffViewer(props: DiffViewerProps) {
@@ -123,7 +124,16 @@ function DiffViewer(props: DiffViewerProps) {
                 const { closeTabs, openSession, getSessionsForNote } =
                   useEditorStore.getState();
 
-                await db.noteHistory.restore(session.historySessionId);
+                // DA fork: exactly what is shown, not what it is by now
+                try {
+                  await db.noteHistory.restore(session.historySessionId, {
+                    ...session.content,
+                    title: session.oldTitle
+                  });
+                } catch (e) {
+                  showToast("error", (e as Error).message);
+                  return;
+                }
 
                 closeTabs(
                   session.id,
