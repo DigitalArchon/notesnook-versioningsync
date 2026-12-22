@@ -23,6 +23,7 @@ import {
   Setting,
   SettingsGroup
 } from "../dialogs/settings/types";
+import { AIToolsSettings } from "./ai/settings";
 import { DAFeatures, setDAFeature, useDAFeatures } from "./features";
 import { FORK_NOTICE, FORK_REPO_URL } from "./fork";
 import {
@@ -188,7 +189,8 @@ export const DAConfigSettings: SettingsGroup[] = [
         ]
       }
     ]
-  }
+  },
+  AIToolsSettings
 ];
 
 export const DAAboutSettings: SettingsGroup[] = [

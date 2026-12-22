@@ -54,6 +54,7 @@ export {
 } from "./da/history-sync.js";
 export * from "./da/access.js";
 export * from "./da/access-rules.js";
+export * from "./da/line-diff.js";
 export {
   NoteTools,
   toolOfSession,

@@ -30,6 +30,7 @@ import {
   mdiBookPlusMultipleOutline,
   mdiBookmarkOutline,
   mdiShieldOutline,
+  mdiRobotOutline,
   mdiLockOpenOutline,
   mdiLockOutline,
   mdiStarOutline,
@@ -342,6 +343,7 @@ export const Move = createIcon(mdiBookPlusMultipleOutline);
 export const Topic = createIcon(mdiBookmarkOutline);
 export const Alert = createIcon(mdiAlertOctagonOutline);
 export const Vault = createIcon(mdiShieldOutline);
+export const Robot = createIcon(mdiRobotOutline);
 export const Unlock = createIcon(mdiLockOpenOutline);
 export const Lock = createIcon(mdiLockOutline);
 export const Star = createIcon(mdiStarOutline);

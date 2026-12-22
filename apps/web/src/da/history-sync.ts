@@ -29,6 +29,7 @@ import { db } from "../common/db";
 import { desktop } from "../common/desktop-bridge";
 import Config from "../utils/config";
 import { logger } from "../utils/logger";
+import { sharedAccessRecords } from "./ai/access";
 import { useDAFeatures } from "./features";
 
 const EVERY = 3 * 60 * 1000;
@@ -68,7 +69,11 @@ export async function initHistorySync() {
     computer: await thisComputer()
   });
   useDAFeatures.subscribe((now, before) => {
-    if (now.syncHistory !== before.syncHistory) restart();
+    if (
+      now.syncHistory !== before.syncHistory ||
+      now.syncAIAccess !== before.syncAIAccess
+    )
+      restart();
   });
   db.eventManager.subscribe(
     EVENTS.databaseUpdated,
@@ -88,7 +93,12 @@ function restart() {
 
   const { computer, folder } = getState();
   if (!useDAFeatures.getState().syncHistory || !computer || !folder) return;
-  sync = new HistorySync(db, folderTransport(computer.id), computer);
+  sync = new HistorySync(
+    db,
+    folderTransport(computer.id),
+    computer,
+    useDAFeatures.getState().syncAIAccess ? sharedAccessRecords : undefined
+  );
   sync.deviceNames().then((names) => setState({ names }));
   schedule(AFTER_START);
 }

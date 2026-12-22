@@ -25,6 +25,7 @@ import { hostname } from "os";
 import { z } from "zod";
 import { JSONStorage } from "../utils/json-storage";
 import { folderCall } from "./folder";
+import { mcpRouter } from "./mcp";
 
 const t = initTRPC.create();
 const FOLDER = "daHistoryFolder";
@@ -45,6 +46,7 @@ const pack = z.object({
 });
 
 export const daRouter = t.router({
+  mcp: mcpRouter,
   /** This computer's name, and an ID that changes if its disk is copied. */
   computer: t.procedure.query(async () => {
     const id = await readFile("/etc/machine-id", "utf8").catch(() => "");

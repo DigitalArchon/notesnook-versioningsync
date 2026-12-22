@@ -48,6 +48,7 @@ import { Multiselect } from "../../common/multi-select";
 import { strings } from "@notesnook/intl";
 import { db } from "../../common/db";
 import { clearTitle, clearTitleRow, useClearLists } from "../../da/clear-lists";
+import { aiAccessMenuItem } from "../../da/ai/menu";
 import {
   createSetDefaultHomepageMenuItem,
   withFeatureCheck
@@ -304,6 +305,7 @@ export const notebookMenuItems: (
       },
       multiSelect: false
     },
+    aiAccessMenuItem("notebook", ids),
     { key: "sep2", type: "separator" },
     {
       type: "button",

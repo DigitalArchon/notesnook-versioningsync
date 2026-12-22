@@ -21,7 +21,8 @@ import { getFormattedHistorySessionDate } from "@notesnook/common";
 import {
   HistorySession,
   deviceOfSession,
-  isReceivedSession
+  isReceivedSession,
+  toolOfSession
 } from "@notesnook/core";
 import { Flex, Text } from "@theme-ui/components";
 import TimeAgo from "../time-ago";
@@ -39,6 +40,7 @@ export function SessionItem(props: SessionItemProps) {
   const label = getFormattedHistorySessionDate(session);
   const madeOn = deviceOfSession(session.id);
   const computer = useHistorySync((state) => madeOn && state.names[madeOn]);
+  const tool = toolOfSession(session.id);
 
   return (
     <Flex
@@ -74,6 +76,11 @@ export function SessionItem(props: SessionItemProps) {
         {madeOn && (
           <Text sx={{ mr: 1 }} title="Made on this computer of yours">
             {computer || "another computer"}
+          </Text>
+        )}
+        {tool && (
+          <Text sx={{ mr: 1 }} title="Written by an AI tool">
+            {tool}
           </Text>
         )}
         {isReceivedSession(session.id) && (

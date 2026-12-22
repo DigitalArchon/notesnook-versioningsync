@@ -68,7 +68,7 @@ const encode = (text: string) => new TextEncoder().encode(text);
 const hex = (bytes: Uint8Array) =>
   Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
 const sha256 = async (bytes: Uint8Array) =>
-  new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
+  new Uint8Array(await crypto.subtle.digest("SHA-256", bytes as BufferSource));
 
 export async function derivePackKey(from: SerializedKey): Promise<PackKey> {
   if (!from.key) throw new Error("The account's key isn't unlocked.");
@@ -144,11 +144,11 @@ export async function openPack(
   const body = await crypto.subtle.decrypt(
     {
       name: "AES-GCM",
-      iv: bytes.subarray(MAGIC.length + KEY_ID, HEADER),
+      iv: bytes.subarray(MAGIC.length + KEY_ID, HEADER) as BufferSource,
       additionalData: binding(account, device)
     },
     key.key,
-    bytes.subarray(HEADER)
+    bytes.subarray(HEADER) as BufferSource
   );
   const pack = JSON.parse(
     new TextDecoder().decode(await gunzip(new Uint8Array(body)))
@@ -173,6 +173,8 @@ async function pipe(
   bytes: Uint8Array,
   through: CompressionStream | DecompressionStream
 ) {
-  const stream = new Blob([bytes]).stream().pipeThrough(through as any);
+  const stream = new Blob([bytes as BlobPart])
+    .stream()
+    .pipeThrough(through as any);
   return new Uint8Array(await new Response(stream as any).arrayBuffer());
 }

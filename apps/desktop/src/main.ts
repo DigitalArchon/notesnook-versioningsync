@@ -32,6 +32,8 @@ import { registerProtocol, PROTOCOL_URL } from "./utils/protocol";
 import { setupCheckout } from "./utils/checkout";
 import { configureAutoUpdater } from "./utils/autoupdater";
 import { IS_DA_FORK, SPELLCHECK_DICTIONARIES_URL } from "./da/fork";
+import { applyMCPSettings } from "./da/mcp";
+import { mcpSettings } from "./da/mcp/store";
 import { getBackgroundColor, getTheme, setTheme } from "./utils/theme";
 import { setupMenu } from "./utils/menu";
 import { WindowState } from "./utils/window-state";
@@ -264,6 +266,7 @@ app.once("ready", async () => {
   await createWindow();
   await migrateBackupDirectory();
   if (!IS_DA_FORK) await configureAutoUpdater();
+  if (mcpSettings().isOn) applyMCPSettings();
 });
 
 app.once("window-all-closed", () => {

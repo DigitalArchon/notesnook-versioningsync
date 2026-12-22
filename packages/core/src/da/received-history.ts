@@ -276,7 +276,9 @@ export async function isInHistory(
     .limit(10)
     .select("sessioncontent.data")
     .execute();
-  return latest.some((version) => sameData(parse(version.data), data));
+  return latest.some(
+    (version) => !!version.data && sameData(parse(version.data), data)
+  );
 }
 
 function isContent(item: Item): item is ContentItem {

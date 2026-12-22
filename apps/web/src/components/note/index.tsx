@@ -103,6 +103,8 @@ import {
 import { Context } from "../list-container/types";
 import ListItem from "../list-item";
 import { useClearLists } from "../../da/clear-lists";
+import { AIAccessMark } from "../../da/ai/mark";
+import { aiAccessMenuItem } from "../../da/ai/menu";
 import { PublishDialog } from "../publish-view";
 import TimeAgo from "../time-ago";
 import { NoteExpiryDateDialog } from "../../dialogs/note-expiry-date-dialog";
@@ -194,6 +196,7 @@ function Note(props: NoteProps) {
               {note.favorite && <Star color={primary} size={15} />}
               {note.readonly && <Readonly size={15} />}
               {note.expiryDate?.value ? <Destruct size={13} /> : null}
+              <AIAccessMark noteId={note.id} />
 
               <TimeAgo live={true} datetime={date} locale="short" />
             </>
@@ -236,6 +239,8 @@ function Note(props: NoteProps) {
               {locked && <Lock size={13} data-test-id={`locked`} />}
 
               {note.readonly && <Readonly size={15} />}
+
+              <AIAccessMark noteId={note.id} />
 
               {note.favorite && (
                 <Star data-test-id="favorite" color={primary} size={15} />
@@ -460,6 +465,7 @@ export const noteMenuItems: (
       multiSelect: true,
       menu: { items: tagsMenuItems(ids) }
     },
+    aiAccessMenuItem("note", ids, ids.length === 1 && context?.locked),
     { key: "sep2", type: "separator" },
     {
       type: "button",

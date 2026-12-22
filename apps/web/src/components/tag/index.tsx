@@ -24,6 +24,7 @@ import { store as appStore } from "../../stores/app-store";
 import { store as settingStore } from "../../stores/setting-store";
 import { db } from "../../common/db";
 import { clearTitle, clearTitleRow, useClearLists } from "../../da/clear-lists";
+import { aiAccessMenuItem } from "../../da/ai/menu";
 import {
   Edit,
   Shortcut,
@@ -181,6 +182,7 @@ export const tagMenuItems: (
         });
       }
     },
+    aiAccessMenuItem("tag", ids),
     { key: "sep", type: "separator" },
     {
       type: "button",

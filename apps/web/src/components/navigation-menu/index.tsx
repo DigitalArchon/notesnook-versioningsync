@@ -110,6 +110,7 @@ import {
 import { TabItem } from "./tab-item";
 import { Freeze } from "react-freeze";
 import { CREATE_BUTTON_MAP } from "../../common";
+import { aiAccessMenuItem } from "../../da/ai/menu";
 import { useStore as useNotebookStore } from "../../stores/notebook-store";
 import { useStore as useTagStore } from "../../stores/tag-store";
 import { showSortMenu } from "../group-header";
@@ -709,7 +710,8 @@ function ColorItem({
               color.id,
               color.type,
               await isFeatureAvailable("customHomepage")
-            )
+            ),
+            aiAccessMenuItem("color", [color.id])
           ]
         },
         {

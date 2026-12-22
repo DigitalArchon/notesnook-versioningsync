@@ -7,6 +7,12 @@ HERE="$(dirname "$(readlink -f "$0")")"
 APP="$HERE/usr/lib/notesnook-da/notesnook-da"
 ACCEPTED="${XDG_CONFIG_HOME:-$HOME/.config}/Notesnook DA/run-without-sandbox"
 
+# What an AI tool starts (Settings, DA Config): passes messages between it and the running app, as
+# plain Node, without a window or a sandbox of Chromium's, neither of which it has a use for.
+if [ "$1" = --mcp ]; then
+    ELECTRON_RUN_AS_NODE=1 exec "$APP" "$HERE/usr/lib/notesnook-da/resources/app.asar/build/mcp-relay.js"
+fi
+
 sandbox_blocked() {
     if command -v unshare >/dev/null 2>&1; then
         ! unshare -Ur true 2>/dev/null

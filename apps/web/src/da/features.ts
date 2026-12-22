@@ -29,7 +29,9 @@ const DEFAULTS = {
   clearLists: false,
   clearSearch: false,
   fullerHistory: false,
-  syncHistory: false
+  syncHistory: false,
+  syncAIAccess: false,
+  widenWithoutAsking: false
 };
 
 export type DAFeatures = typeof DEFAULTS;

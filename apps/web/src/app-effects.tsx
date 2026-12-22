@@ -41,6 +41,8 @@ import { FeatureDialog } from "./dialogs/feature-dialog";
 import { AnnouncementDialog } from "./dialogs/announcement-dialog";
 import { logger } from "./utils/logger";
 import { showToast } from "./utils/toast";
+import { initAIAccess } from "./da/ai/access";
+import { answerAITools } from "./da/ai/requests";
 import { initHistorySync } from "./da/history-sync";
 import { strings } from "@notesnook/intl";
 
@@ -70,6 +72,8 @@ export default function AppEffects() {
         await refreshNavItems();
         await updateLastSynced();
         await initUser();
+        await initAIAccess();
+        answerAITools();
         await initHistorySync();
         // await resetNotices();
 

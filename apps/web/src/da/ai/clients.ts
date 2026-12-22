@@ -1,0 +1,159 @@
+/*
+This file is part of Digital Archon's unofficial fork of Notesnook
+
+Copyright (C) 2026 Digital Archon
+
+This program is free software: you can redistribute it and/or modify
+it under the terms of the GNU General Public License as published by
+the Free Software Foundation, either version 3 of the License, or
+(at your option) any later version.
+
+This program is distributed in the hope that it will be useful,
+but WITHOUT ANY WARRANTY; without even the implied warranty of
+MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+GNU General Public License for more details.
+
+You should have received a copy of the GNU General Public License
+along with this program.  If not, see <http://www.gnu.org/licenses/>.
+*/
+
+export type Setup = {
+  /** Said above what is copied: where it goes. */
+  how: string;
+  copy: { label?: string; text: string }[];
+  note?: string;
+};
+type Access = { name: string; command: string; url: string; key: string };
+
+const slug = (name: string) =>
+  name
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-|-$/g, "") || "notesnook";
+const quote = (text: string) => `'${text.replace(/'/g, "'\\''")}'`;
+const KEY = "NOTESNOOK_MCP_TOKEN";
+
+const entry = ({ command, key }: Access) => ({
+  command,
+  args: [],
+  env: { [KEY]: key }
+});
+const mcpServers = (access: Access) =>
+  JSON.stringify({ mcpServers: { notesnook: entry(access) } }, null, 2);
+
+/**
+ * How each AI tool is told of the app, from its own docs (looked up
+ * 2026-12-22). They change: "Other" has everything a tool could need.
+ */
+export const CLIENTS: Record<
+  string,
+  { name: string; isHttp?: boolean; setup: (access: Access) => Setup }
+> = {
+  "claude-code": {
+    name: "Claude Code",
+    setup: ({ command, key }) => ({
+      how: "Run this in a terminal:",
+      copy: [
+        {
+          text: `claude mcp add --scope user --env ${KEY}=${key} --transport stdio notesnook -- ${quote(
+            command
+          )}`
+        }
+      ]
+    })
+  },
+  "claude-desktop": {
+    name: "Claude Desktop",
+    setup: (access) => ({
+      how: "Add this to ~/.config/Claude/claude_desktop_config.json, then quit Claude Desktop and start it again:",
+      copy: [{ text: mcpServers(access) }]
+    })
+  },
+  "cherry-studio": {
+    name: "Cherry Studio",
+    setup: (access) => ({
+      how: "In Settings, MCP Servers, Add, choose Import from JSON, and paste this:",
+      copy: [{ text: mcpServers(access) }]
+    })
+  },
+  jan: {
+    name: "Jan",
+    setup: ({ command, key }) => ({
+      how: "In Settings, MCP Servers, Add MCP Server, choose STDIO, leave the arguments empty, and fill in:",
+      copy: [
+        { label: "Command", text: command },
+        { label: "Env: name", text: KEY },
+        { label: "Env: value", text: key }
+      ]
+    })
+  },
+  "lm-studio": {
+    name: "LM Studio",
+    setup: (access) => ({
+      how: "In the Program tab, choose Install, then Edit mcp.json, and add this:",
+      copy: [{ text: mcpServers(access) }]
+    })
+  },
+  "open-webui": {
+    name: "Open WebUI",
+    isHttp: true,
+    setup: ({ url, key }) => ({
+      how: "In the admin settings, Integrations, add an external tool server of the type MCP (Streamable HTTP), with Bearer as its auth:",
+      copy: [
+        { label: "URL", text: url },
+        { label: "Key", text: key }
+      ],
+      note: "Open WebUI has to run on this computer. In Docker, it only reaches this address with host networking (--network=host). The key is Open WebUI's: everyone you let use this connection there gets your notes."
+    })
+  },
+  vscode: {
+    name: "VS Code",
+    setup: ({ command, key }) => ({
+      how: "Run the command MCP: Open User Configuration, and add this:",
+      copy: [
+        {
+          text: JSON.stringify(
+            {
+              servers: {
+                notesnook: { type: "stdio", command, env: { [KEY]: key } }
+              }
+            },
+            null,
+            2
+          )
+        }
+      ]
+    })
+  },
+  cursor: {
+    name: "Cursor",
+    setup: (access) => ({
+      how: "Add this to ~/.cursor/mcp.json:",
+      copy: [{ text: mcpServers(access) }]
+    })
+  },
+  other: {
+    name: "Another tool",
+    setup: (access) => ({
+      how: "Most tools take this (stdio), or its command and environment variable on their own:",
+      copy: [
+        { text: mcpServers(access) },
+        { label: "Over HTTP: the URL", text: access.url },
+        {
+          label: "Over HTTP: the header",
+          text: `Authorization: Bearer ${access.key}`
+        }
+      ],
+      note: 'The HTTP address only answers with "Also over HTTP" on.'
+    })
+  }
+};
+
+/** A name a new tool is given: its client's, with a number if that is taken. */
+export function freeName(client: string, taken: string[]) {
+  const { name } = CLIENTS[client];
+  const used = new Set(taken.map(slug));
+  let free = name;
+  for (let i = 2; used.has(slug(free)); i++) free = `${name} ${i}`;
+  return free;
+}

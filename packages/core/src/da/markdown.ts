@@ -126,7 +126,7 @@ function list(lines: string[]): string {
   for (const line of lines) {
     const item = line.match(LIST);
     if (item && !item[1].length) items.push({ text: item[3], under: [] });
-    else items.at(-1)?.under.push(line.replace(/^( {1,4}|\t)/, ""));
+    else items[items.length - 1]?.under.push(line.replace(/^( {1,4}|\t)/, ""));
   }
   const isTasks = items.every((item) => TASK.test(item.text));
   const body = items.map(({ text, under }) => {

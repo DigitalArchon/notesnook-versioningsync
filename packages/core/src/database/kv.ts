@@ -39,6 +39,9 @@ interface KV {
   masterKeyRevision: number;
   /** DA fork: what history sync has written and read (da/history-sync) */
   daHistorySync: unknown;
+  /** DA fork: what AI tools may use (da/access-rules), and what they did */
+  daAIAccess: unknown;
+  daAIAccessLog: unknown;
 }
 
 export const KEYS: (keyof KV)[] = [
