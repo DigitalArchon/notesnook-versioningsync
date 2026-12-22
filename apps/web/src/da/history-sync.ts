@@ -1,0 +1,213 @@
+/*
+This file is part of Digital Archon's unofficial fork of Notesnook
+
+Copyright (C) 2026 Digital Archon
+
+This program is free software: you can redistribute it and/or modify
+it under the terms of the GNU General Public License as published by
+the Free Software Foundation, either version 3 of the License, or
+(at your option) any later version.
+
+This program is distributed in the hope that it will be useful,
+but WITHOUT ANY WARRANTY; without even the implied warranty of
+MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+GNU General Public License for more details.
+
+You should have received a copy of the GNU General Public License
+along with this program.  If not, see <http://www.gnu.org/licenses/>.
+*/
+
+import {
+  EVENTS,
+  DatabaseUpdatedEvent,
+  HistorySync,
+  HistorySyncResult,
+  HistoryTransport
+} from "@notesnook/core";
+import { create } from "zustand";
+import { db } from "../common/db";
+import { desktop } from "../common/desktop-bridge";
+import Config from "../utils/config";
+import { logger } from "../utils/logger";
+import { useDAFeatures } from "./features";
+
+const EVERY = 3 * 60 * 1000;
+const AFTER_START = 5 * 1000;
+/** Versions change with every pause in typing: wait for a longer one. */
+const AFTER_A_CHANGE = 30 * 1000;
+const COMPUTER = "da:computer";
+
+type Computer = { id: string; name: string; machine: string };
+
+type HistorySyncStatus = {
+  folder: string;
+  computer?: Computer;
+  isRunning: boolean;
+  lastRun?: number;
+  result?: HistorySyncResult;
+  error?: string;
+  /** The user's other computers: ID to name. */
+  names: Record<string, string>;
+};
+
+export const useHistorySync = create<HistorySyncStatus>(() => ({
+  folder: "",
+  isRunning: false,
+  names: {}
+}));
+const { getState, setState } = useHistorySync;
+
+let sync: HistorySync | undefined;
+let timer: ReturnType<typeof setTimeout> | undefined;
+
+/** Called once the database is ready: follows the switch from then on. */
+export async function initHistorySync() {
+  if (!IS_DESKTOP_APP || !desktop) return;
+  setState({
+    folder: await desktop.da.historyFolder.query(),
+    computer: await thisComputer()
+  });
+  useDAFeatures.subscribe((now, before) => {
+    if (now.syncHistory !== before.syncHistory) restart();
+  });
+  db.eventManager.subscribe(
+    EVENTS.databaseUpdated,
+    (event: DatabaseUpdatedEvent) => {
+      if (event.collection === "notehistory") schedule(AFTER_A_CHANGE);
+    }
+  );
+  restart();
+}
+
+function restart() {
+  clearTimeout(timer);
+  timer = undefined;
+  sync?.stop();
+  sync = undefined;
+  setState({ error: undefined, result: undefined });
+
+  const { computer, folder } = getState();
+  if (!useDAFeatures.getState().syncHistory || !computer || !folder) return;
+  sync = new HistorySync(db, folderTransport(computer.id), computer);
+  sync.deviceNames().then((names) => setState({ names }));
+  schedule(AFTER_START);
+}
+
+/** Runs in at most `delay`: an earlier time already set stays. */
+let runAt = Infinity;
+function schedule(delay: number) {
+  if (!sync || Date.now() + delay >= runAt) return;
+  clearTimeout(timer);
+  runAt = Date.now() + delay;
+  timer = setTimeout(syncHistoryNow, delay);
+}
+
+export async function syncHistoryNow() {
+  clearTimeout(timer);
+  runAt = Infinity;
+  const current = sync;
+  if (!current || getState().isRunning) return;
+  setState({ isRunning: true });
+  try {
+    const result = await current.run();
+    if (current !== sync) return;
+    setState({
+      result,
+      error: result ? undefined : "Sign in to sync version history.",
+      lastRun: Date.now(),
+      names: await current.deviceNames()
+    });
+  } catch (e) {
+    logger.error(e as Error, "Couldn't sync version history");
+    if (current === sync) setState({ error: (e as Error).message });
+  } finally {
+    setState({ isRunning: false });
+    schedule(EVERY);
+  }
+}
+
+export async function chooseHistoryFolder() {
+  const folder = await desktop?.da.chooseHistoryFolder.mutate();
+  if (folder && folder !== getState().folder) {
+    setState({ folder });
+    restart();
+  }
+}
+
+export function renameComputer(name: string) {
+  const { computer } = getState();
+  if (!computer || !name.trim()) return;
+  const renamed = { ...computer, name: name.trim() };
+  Config.set(COMPUTER, renamed);
+  setState({ computer: renamed });
+  restart();
+}
+
+/**
+ * This computer, to the user's others. It gets a new ID when its disk or home
+ * folder has been copied to another machine: two must never write as one.
+ */
+async function thisComputer(): Promise<Computer> {
+  const { machine, name } = await desktop!.da.computer.query();
+  const known = Config.get<Computer | undefined>(COMPUTER);
+  if (known?.machine === machine) return known;
+  const computer = {
+    id: Array.from(crypto.getRandomValues(new Uint8Array(8)), (byte) =>
+      byte.toString(16).padStart(2, "0")
+    ).join(""),
+    name,
+    machine
+  };
+  Config.set(COMPUTER, computer);
+  return computer;
+}
+
+const folderTransport = (device: string): HistoryTransport => ({
+  list: (account) => desktop!.da.listPacks.query({ account }),
+  read: async (account, device, name) =>
+    fromBase64(await desktop!.da.readPack.query({ account, device, name })),
+  write: async (account, name, bytes) => {
+    await desktop!.da.writePack.mutate({
+      account,
+      device,
+      name,
+      data: toBase64(bytes)
+    });
+  },
+  remove: async (account, name) => {
+    await desktop!.da.removePack.mutate({ account, device, name });
+  }
+});
+
+function toBase64(bytes: Uint8Array) {
+  let binary = "";
+  for (let i = 0; i < bytes.length; i += 0x8000)
+    binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  return btoa(binary);
+}
+
+const fromBase64 = (text: string) =>
+  Uint8Array.from(atob(text), (char) => char.charCodeAt(0));
+
+/** What the settings page says of it. */
+export function describeHistorySync(status: HistorySyncStatus) {
+  if (!status.folder)
+    return "Choose a folder that a sync tool keeps the same on your computers.";
+  if (status.error) return status.error;
+  if (!status.lastRun) return "Not synced yet.";
+  const { devices = [], waiting = 0, unreadable = 0 } = status.result || {};
+  const at = new Date(status.lastRun).toLocaleTimeString([], {
+    hour: "2-digit",
+    minute: "2-digit"
+  });
+  return [
+    devices.length
+      ? `In sync with ${devices.map((d) => d.name).join(", ")} at ${at}.`
+      : `Written at ${at}. No other computer has written here yet.`,
+    waiting && `${files(waiting)} still arriving.`,
+    unreadable && `${files(unreadable)} not readable with this account's key.`
+  ]
+    .filter(Boolean)
+    .join(" ");
+}
+const files = (n: number) => (n === 1 ? "1 file is" : `${n} files are`);

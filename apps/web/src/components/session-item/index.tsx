@@ -18,12 +18,17 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 */
 
 import { getFormattedHistorySessionDate } from "@notesnook/common";
-import { HistorySession, isReceivedSession } from "@notesnook/core";
+import {
+  HistorySession,
+  deviceOfSession,
+  isReceivedSession
+} from "@notesnook/core";
 import { Flex, Text } from "@theme-ui/components";
 import TimeAgo from "../time-ago";
 import { Lock } from "../icons";
 import { useEditorStore } from "../../stores/editor-store";
 import { strings } from "@notesnook/intl";
+import { useHistorySync } from "../../da/history-sync";
 
 type SessionItemProps = {
   session: HistorySession;
@@ -32,6 +37,8 @@ type SessionItemProps = {
 export function SessionItem(props: SessionItemProps) {
   const { session, noteId } = props;
   const label = getFormattedHistorySessionDate(session);
+  const madeOn = deviceOfSession(session.id);
+  const computer = useHistorySync((state) => madeOn && state.names[madeOn]);
 
   return (
     <Flex
@@ -64,6 +71,11 @@ export function SessionItem(props: SessionItemProps) {
           flexShrink: 0
         }}
       >
+        {madeOn && (
+          <Text sx={{ mr: 1 }} title="Made on this computer of yours">
+            {computer || "another computer"}
+          </Text>
+        )}
         {isReceivedSession(session.id) && (
           <Text
             sx={{ mr: 1 }}

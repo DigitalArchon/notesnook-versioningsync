@@ -69,6 +69,7 @@ import { VirtualizedTable } from "../virtualized-table";
 import { TextSlice } from "@notesnook/core";
 import { strings } from "@notesnook/intl";
 import { useSpellChecker } from "../../hooks/use-spell-checker";
+import { useDAFeatures } from "../../da/features";
 
 const tools = [
   { key: "pin", property: "pinned", icon: Pin, label: strings.pin() },
@@ -817,6 +818,7 @@ function Attachments({ noteId }: { noteId: string }) {
   );
 }
 function SessionHistory({ noteId }: { noteId: string }) {
+  const isHistorySynced = useDAFeatures((state) => state.syncHistory);
   const result = usePromise(
     () =>
       db.noteHistory
@@ -832,7 +834,11 @@ function SessionHistory({ noteId }: { noteId: string }) {
         borderTop: "1px solid var(--border)"
       }}
       title={strings.noteHistory()}
-      subtitle={strings.noteHistoryNotice[0]()}
+      subtitle={
+        isHistorySynced
+          ? "Kept the same on your computers (DA Config)"
+          : strings.noteHistoryNotice[0]()
+      }
     >
       <VirtualizedList
         mode="dynamic"

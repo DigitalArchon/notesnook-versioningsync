@@ -69,7 +69,8 @@ function logout() {
     "followSystemTheme",
     "doubleSpacedLines",
     "appLanguage",
-    "da:features"
+    "da:features",
+    "da:computer"
   ];
   const vals = {} as Record<string, any>;
 

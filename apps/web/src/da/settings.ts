@@ -25,6 +25,13 @@ import {
 } from "../dialogs/settings/types";
 import { DAFeatures, setDAFeature, useDAFeatures } from "./features";
 import { FORK_NOTICE, FORK_REPO_URL } from "./fork";
+import {
+  chooseHistoryFolder,
+  describeHistorySync,
+  renameComputer,
+  syncHistoryNow,
+  useHistorySync
+} from "./history-sync";
 
 // DA Config strings are English only for now: they live here, not in
 // @notesnook/intl, so that rebasing onto upstream never touches its catalogs.
@@ -113,7 +120,73 @@ export const DAConfigSettings: SettingsGroup[] = [
           'devices, marked "received". A note locked or permanently deleted ' +
           "on another device loses its history here too, and versions of " +
           "locked notes stay readable when you change the vault password."
-      )
+      ),
+      {
+        ...feature(
+          "syncHistory",
+          "Sync version history between your computers",
+          "Notesnook keeps versions only on the computer they were made on. " +
+            "This keeps them the same on all of yours, through any folder a " +
+            "sync tool shares between them (DA Drive, Syncthing, Dropbox, " +
+            "Google Drive, a network share). They are encrypted with your " +
+            "account's key first, and never go to Notesnook's server."
+        ),
+        isHidden: () => !IS_DESKTOP_APP
+      },
+      {
+        key: "da-history-folder",
+        title: "Folder for version history",
+        description: () => {
+          const status = useHistorySync.getState();
+          return [status.folder, describeHistorySync(status)]
+            .filter(Boolean)
+            .join("\n");
+        },
+        isHidden: () => !useDAFeatures.getState().syncHistory,
+        onStateChange: (listener) => {
+          const stop = [
+            useHistorySync.subscribe(listener),
+            useDAFeatures.subscribe(listener)
+          ];
+          return () => stop.forEach((unsubscribe) => unsubscribe());
+        },
+        components: () => {
+          const { folder, isRunning } = useHistorySync.getState();
+          return [
+            {
+              type: "button",
+              title: folder ? "Change…" : "Choose…",
+              action: chooseHistoryFolder,
+              variant: "secondary"
+            },
+            ...(folder
+              ? [
+                  {
+                    type: "button" as const,
+                    title: isRunning ? "Syncing…" : "Sync now",
+                    action: syncHistoryNow,
+                    variant: "secondary" as const
+                  }
+                ]
+              : [])
+          ];
+        }
+      },
+      {
+        key: "da-computer-name",
+        title: "This computer's name",
+        description: "Shown beside its versions on your other computers.",
+        isHidden: () => !useDAFeatures.getState().syncHistory,
+        onStateChange: (listener) => useDAFeatures.subscribe(listener),
+        components: [
+          {
+            type: "input",
+            inputType: "text",
+            defaultValue: () => useHistorySync.getState().computer?.name || "",
+            onChange: renameComputer
+          }
+        ]
+      }
     ]
   }
 ];

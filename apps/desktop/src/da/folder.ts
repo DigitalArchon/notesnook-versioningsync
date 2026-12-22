@@ -1,0 +1,101 @@
+/*
+This file is part of Digital Archon's unofficial fork of Notesnook
+
+Copyright (C) 2026 Digital Archon
+
+This program is free software: you can redistribute it and/or modify
+it under the terms of the GNU General Public License as published by
+the Free Software Foundation, either version 3 of the License, or
+(at your option) any later version.
+
+This program is distributed in the hope that it will be useful,
+but WITHOUT ANY WARRANTY; without even the implied warranty of
+MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+GNU General Public License for more details.
+
+You should have received a copy of the GNU General Public License
+along with this program.  If not, see <http://www.gnu.org/licenses/>.
+*/
+
+import { UtilityProcess, utilityProcess } from "electron";
+import path from "path";
+
+/** A share that is there answers in a fraction of a second. */
+const LIMIT = 10_000;
+
+type Waiting = {
+  resolve: (result: any) => void;
+  reject: (error: Error) => void;
+  timer: NodeJS.Timeout;
+};
+
+let worker: UtilityProcess | undefined;
+let waiting = new Map<number, Waiting>();
+let nextId = 1;
+
+function start() {
+  if (worker) return worker;
+  const started = utilityProcess.fork(
+    path.join(__dirname, "folder-worker.js"),
+    [],
+    { serviceName: "Notesnook DA folder", stdio: "ignore" }
+  );
+  started.on("message", ({ id, result, error }) => {
+    const call = waiting.get(id);
+    if (!call) return;
+    waiting.delete(id);
+    clearTimeout(call.timer);
+    if (error) call.reject(new Error(describe(error)));
+    else call.resolve(result);
+  });
+  started.on("exit", () => {
+    if (worker === started) letGo("The folder couldn't be read.");
+  });
+  worker = started;
+  return started;
+}
+
+/**
+ * Gives up on the process: it is killed, but not waited for, as one stuck on a
+ * dead share may never end. Whatever it still answers is ignored, and the next
+ * call gets a new one.
+ */
+function letGo(reason: string) {
+  const [old, calls] = [worker, waiting];
+  worker = undefined;
+  waiting = new Map();
+  old?.removeAllListeners();
+  old?.kill();
+  for (const { reject, timer } of calls.values()) {
+    clearTimeout(timer);
+    reject(new Error(reason));
+  }
+}
+
+export function folderCall<T>(operation: string, input: object): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const id = nextId++;
+    const timer = setTimeout(
+      () => letGo("The folder isn't answering. It is tried again later."),
+      LIMIT
+    );
+    waiting.set(id, { resolve, reject, timer });
+    start().postMessage({ id, operation, input });
+  });
+}
+
+function describe({ code, message }: { code?: string; message: string }) {
+  switch (code) {
+    case "ENOENT":
+      return "The folder isn't there. If it is on a drive or a share, check that it is connected.";
+    case "EACCES":
+    case "EPERM":
+    case "EROFS":
+      return "The folder can't be written to.";
+    case "ENOSPC":
+    case "EDQUOT":
+      return "The folder is full.";
+    default:
+      return message;
+  }
+}
