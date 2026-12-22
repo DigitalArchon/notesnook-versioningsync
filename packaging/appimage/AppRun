@@ -27,7 +27,7 @@ if [ ! -e "$ACCEPTED" ]; then
     title="Notesnook (unofficial fork)"
     text="This system does not let Notesnook use its sandbox, which protects you if something in a note, such as a web clip, attacks the app.
 
-You can allow the sandbox (recommended); it takes one command, given here:
+You can allow the sandbox instead (recommended). The steps are here:
 $HELP
 
 Or start Notesnook without it. This is remembered on this computer."
