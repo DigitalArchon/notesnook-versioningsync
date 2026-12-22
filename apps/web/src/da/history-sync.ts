@@ -52,6 +52,8 @@ type HistorySyncStatus = {
   lastRun?: number;
   result?: HistorySyncResult;
   error?: string;
+  /** Goes up whenever versions come in, for what shows them. */
+  arrivals: number;
   /** The user's other computers: ID to name. */
   names: Record<string, string>;
 };
@@ -62,6 +64,7 @@ export const useHistorySync = create<HistorySyncStatus>(() => ({
   through: Config.get<Through>(THROUGH, "folder"),
   folder: "",
   isRunning: false,
+  arrivals: 0,
   names: {}
 }));
 const { getState, setState } = useHistorySync;
@@ -137,6 +140,7 @@ export async function syncHistoryNow() {
       result,
       error: result ? undefined : "Sign in to sync version history.",
       lastRun: Date.now(),
+      arrivals: getState().arrivals + (result?.received ? 1 : 0),
       names: await current.deviceNames()
     });
   } catch (e) {

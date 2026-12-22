@@ -70,6 +70,7 @@ import { TextSlice } from "@notesnook/core";
 import { strings } from "@notesnook/intl";
 import { useSpellChecker } from "../../hooks/use-spell-checker";
 import { useDAFeatures } from "../../da/features";
+import { useHistorySync } from "../../da/history-sync";
 
 const tools = [
   { key: "pin", property: "pinned", icon: Pin, label: strings.pin() },
@@ -819,12 +820,13 @@ function Attachments({ noteId }: { noteId: string }) {
 }
 function SessionHistory({ noteId }: { noteId: string }) {
   const isHistorySynced = useDAFeatures((state) => state.syncHistory);
+  const arrivals = useHistorySync((state) => state.arrivals);
   const result = usePromise(
     () =>
       db.noteHistory
         .get(noteId)
         .sorted({ sortBy: "dateModified", sortDirection: "desc" }),
-    [noteId]
+    [noteId, arrivals]
   );
   if (result.status !== "fulfilled" || result.value.length <= 0) return null;
 
