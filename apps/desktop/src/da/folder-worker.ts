@@ -19,19 +19,13 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 import { mkdir, open, readFile, readdir, rename, rm, stat } from "fs/promises";
 import path from "path";
+import { ACCOUNT, COMPUTER, LAYOUT, PACK } from "./layout";
 
 /**
  * Reads and writes the folder history is synced through, in a process of its
  * own (see folder.ts): the folder may be on a share that has gone, and a
  * process stuck on one can be let go of, which a thread can't.
- *
- *   <folder>/Notesnook DA history/v1/<account>/<computer>/<pack>
  */
-const LAYOUT = ["Notesnook DA history", "v1"];
-const ACCOUNT = /^[0-9a-f]{32}$/;
-const COMPUTER = /^[a-z0-9]{8,32}$/;
-const PACK = /^[a-z0-9]{1,16}-[0-9a-f]{24}\.nnh$/;
-
 type Where = { folder: string; account: string };
 
 const operations = {

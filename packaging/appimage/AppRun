@@ -13,6 +13,11 @@ if [ "$1" = --mcp ]; then
     ELECTRON_RUN_AS_NODE=1 exec "$APP" "$HERE/usr/lib/notesnook-da/resources/app.asar/build/mcp-relay.js"
 fi
 
+# The tor beside the app, for syncing between your computers through it (Settings, DA Config). The app
+# starts it only once that is chosen. Set this yourself to use another.
+: "${NOTESNOOK_DA_TOR:=$HERE/usr/lib/tor/tor}"
+export NOTESNOOK_DA_TOR
+
 sandbox_blocked() {
     if command -v unshare >/dev/null 2>&1; then
         ! unshare -Ur true 2>/dev/null

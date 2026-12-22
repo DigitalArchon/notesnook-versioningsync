@@ -39,6 +39,37 @@ ca3f5700fbdf1817ef220ce42e2926050096706924024bcf295beccac4466b94  default-dark/v
 RUNTIME_URL="https://github.com/AppImage/type2-runtime/releases/download/20251108/runtime-x86_64"
 RUNTIME_SHA256="2fca8b443c92510f1483a883f60061ad09b46b978b2631c807cd873a47ec260d"
 
+# Tor, for syncing between the user's computers with nothing in between: the Tor Project's own package
+# for Ubuntu 22.04, and Ubuntu 22.04's packages of the libraries it loads, all unmodified. The same
+# files DA Vibe Manager brings, checked against the signed package indexes by check-tor-debs.sh: run
+# it when raising these. Raise tor for its fixes.
+TOR_VERSION="0.4.9.18"
+TOR_DEB="tor_0.4.9.18-1~jammy+1_amd64.deb"
+TOR_URL="https://deb.torproject.org/torproject.org/pool/main/t/tor/$TOR_DEB"
+TOR_SHA256="190b8bfba80c31c0aa49aa7c8cfa2c59bf34373fe9b87e4a3168108ca99f3d54"
+# deb.torproject.org keeps only the current version, so the same file is also kept with a release of
+# DA Vibe Manager's, tried when the first address no longer has it.
+TOR_FALLBACK_URL="https://github.com/DigitalArchon/DAVibeManager/releases/download/v0.1.0b22/tor_0.4.9.18-1.jammy.1_amd64.deb"
+# tor's source, which the notice names (this build of it is under the GPL-3)
+TOR_SOURCE_SHA256="d40321e3b9fadd8783e2c9d1606586592f2c65184b1c6e81d1fbe3fd586cdc59"
+TOR_DSC_SHA256="405ece453e67ae42354b46300f2e13ce031937b1874e8b8a9214710cae4f1cb2"
+TOR_DIFF_SHA256="ff51bf760a551436e5573f0acc68e362b3d9330072d592c0b59a13396f2dcbcb"
+TOR_ARCHIVE_KEY="A3C4F0F979CAA22CDBA8F512EE8CBC9E886DDD89"
+UBUNTU_FILES="https://launchpad.net/ubuntu/+archive/primary/+files"
+TOR_LIBRARY_DEBS=(
+    "zlib1g_1.2.11.dfsg-2ubuntu9.2_amd64.deb 9dc17e51a1be2d9ed63b7b84ef0e4e29c5abe6f1bc62cb03e7181483cce8a2f2"
+    "libevent-2.1-7_2.1.12-stable-1ubuntu0.3_amd64.deb 9caf67cf671fe535d3a708c50c4db6bdf701daae2973ed793a1f7c4f5d4cb5c5"
+    "libssl3_3.0.2-0ubuntu1.31_amd64.deb b8ace115e360edf9e1da646a5a3c8f5fa8f721b9db613081a81634039b7a868e"
+    "libsystemd0_249.11-0ubuntu3.23_amd64.deb ff02a85ba73f850cf7958d2867b34947c67a1072e2b2d1c108a8c6e23715624d"
+    "liblzma5_5.2.5-2ubuntu1.2_amd64.deb a88fca7506963c443c42a578db6c35424336ae28abcdaa60c89f06d30aeb625b"
+    "libzstd1_1.4.8+dfsg-3build1_amd64.deb ae7db00ce8b093e50c994518b90203544e063b4bc574836a048bb142b950b2c9"
+    "libseccomp2_2.5.3-2ubuntu3~22.04.1_amd64.deb 25c63fd46d24f518f362c47c429b6918182875b0c58f7e2742aaa2d1e545bbac"
+    "libcap2_2.44-1ubuntu0.22.04.3_amd64.deb c497efb7fa3cd19a7ff297d95c7c5d678063c80c9fc230c9d034a8ee02ca8446"
+    "libgcrypt20_1.9.4-3ubuntu3.3_amd64.deb 8f16329a0aabf4900271a3687890721bbef307e60983acae5b92eeff12e799b3"
+    "liblz4-1_1.9.3-2build2_amd64.deb ac9b54d0feb840345060c74fb687675c5e1eb2b195effafae38c5f9991041e98"
+    "libgpg-error0_1.43-3_amd64.deb 1fbacdf9bd1e431cee874a697b339f6f925182bc79bba5a112b53669b33265c5"
+)
+
 # Where releases are published: the AppImage's update information names this repository's latest
 # GitHub release, for AppImageUpdate, Gear Lever and AppImageLauncher. The app itself never looks.
 GITHUB_OWNER="DigitalArchon"

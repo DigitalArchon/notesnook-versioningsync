@@ -19,13 +19,14 @@ P="$W/src/packaging/appimage"
 . "$P/pins.sh"
 
 verify() { echo "$1  $2" | sha256sum -c --quiet - >/dev/null 2>&1; }
-fetch() {  # url sha256 dest: have dest, as pinned; downloaded only in the fetch phase
-    local url=$1 sum=$2 dest=$3
+fetch() {  # url sha256 dest [other url]: have dest, as pinned; downloaded only in the fetch phase
+    local url=$1 sum=$2 dest=$3 other=${4:-}
     [ -f "$dest" ] && verify "$sum" "$dest" && return 0
     [ "$phase" = fetch ] || { echo "$dest isn't as pinned" >&2; exit 1; }
     mkdir -p "$(dirname "$dest")"
     # https only, redirects included: a hash proves what arrived, not who saw it asked for
-    curl --proto '=https' --tlsv1.2 -fsSL --retry 3 -o "$dest.part" "$url"
+    curl --proto '=https' --tlsv1.2 -fsSL --retry 3 -o "$dest.part" "$url" ||
+        { [ -n "$other" ] && curl --proto '=https' --tlsv1.2 -fsSL --retry 3 -o "$dest.part" "$other"; }
     verify "$sum" "$dest.part" || { echo "$url isn't what is pinned ($sum)" >&2; exit 1; }
     mv "$dest.part" "$dest"
 }
@@ -35,6 +36,11 @@ fetch "$YARN_URL" "$YARN_SHA256" /cache/yarn.tgz
 fetch "$ELECTRON_URL" "$ELECTRON_SHA256" "/cache/electron/$ELECTRON_ZIP"
 fetch "$HEADERS_URL" "$HEADERS_SHA256" "/cache/electron-headers-$ELECTRON_VERSION.tar.gz"
 fetch "$RUNTIME_URL" "$RUNTIME_SHA256" /cache/runtime-x86_64
+fetch "$TOR_URL" "$TOR_SHA256" "/cache/$TOR_DEB" "$TOR_FALLBACK_URL"
+for entry in "${TOR_LIBRARY_DEBS[@]}"; do
+    read -r file sum <<< "$entry"
+    fetch "$UBUNTU_FILES/${file//\~/%7E}" "$sum" "/cache/debs/$file"
+done
 while read -r sum file; do
     fetch "$THEMES_URL/$file" "$sum" "/cache/themes-$THEMES_COMMIT/$file"
 done <<< "$THEMES_SHA256"
@@ -135,6 +141,7 @@ done
 install -m 644 assets/icons/256x256.png "$A/notesnook-da.png"
 ln -s notesnook-da.png "$A/.DirIcon"
 install -m 644 "$W/src/LICENSE" "$A/usr/share/doc/notesnook-da/LICENSE"
+. "$P/tor.sh"
 
 # Nothing in the image may name the folders it was built in, or hold an update feed.
 if named="$(grep -rlaF -e "$W/" -e /opt/node -e "$HOME" "$A")"; then

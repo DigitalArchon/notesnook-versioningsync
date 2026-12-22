@@ -24,6 +24,7 @@ import {
   SettingsGroup
 } from "../dialogs/settings/types";
 import { AIToolsSettings } from "./ai/settings";
+import { TorSettings, isThroughTor } from "./tor/settings";
 import { DAFeatures, setDAFeature, useDAFeatures } from "./features";
 import { FORK_NOTICE, FORK_REPO_URL } from "./fork";
 import {
@@ -127,13 +128,15 @@ export const DAConfigSettings: SettingsGroup[] = [
           "syncHistory",
           "Sync version history between your computers",
           "Notesnook keeps versions only on the computer they were made on. " +
-            "This keeps them the same on all of yours, through any folder a " +
-            "sync tool shares between them (DA Drive, Syncthing, Dropbox, " +
-            "Google Drive, a network share). They are encrypted with your " +
-            "account's key first, and never go to Notesnook's server."
+            "This keeps them the same on all of yours, through a folder a sync " +
+            "tool shares between them (DA Drive, Syncthing, Dropbox, Google " +
+            "Drive, a network share), or directly through Tor. They are " +
+            "encrypted with your account's key first, and never go to " +
+            "Notesnook's server."
         ),
         isHidden: () => !IS_DESKTOP_APP
       },
+      ...TorSettings,
       {
         key: "da-history-folder",
         title: "Folder for version history",
@@ -143,7 +146,7 @@ export const DAConfigSettings: SettingsGroup[] = [
             .filter(Boolean)
             .join("\n");
         },
-        isHidden: () => !useDAFeatures.getState().syncHistory,
+        isHidden: () => !useDAFeatures.getState().syncHistory || isThroughTor(),
         onStateChange: (listener) => {
           const stop = [
             useHistorySync.subscribe(listener),

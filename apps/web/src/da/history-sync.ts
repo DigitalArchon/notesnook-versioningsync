@@ -31,6 +31,7 @@ import Config from "../utils/config";
 import { logger } from "../utils/logger";
 import { sharedAccessRecords } from "./ai/access";
 import { useDAFeatures } from "./features";
+import { followTor } from "./tor/peers";
 
 const EVERY = 3 * 60 * 1000;
 const AFTER_START = 5 * 1000;
@@ -40,7 +41,11 @@ const COMPUTER = "da:computer";
 
 type Computer = { id: string; name: string; machine: string };
 
+export type Through = "folder" | "tor";
+
 type HistorySyncStatus = {
+  /** How it gets to the other computers. */
+  through: Through;
   folder: string;
   computer?: Computer;
   isRunning: boolean;
@@ -51,7 +56,10 @@ type HistorySyncStatus = {
   names: Record<string, string>;
 };
 
+const THROUGH = "da:history-through";
+
 export const useHistorySync = create<HistorySyncStatus>(() => ({
+  through: Config.get<Through>(THROUGH, "folder"),
   folder: "",
   isRunning: false,
   names: {}
@@ -91,11 +99,13 @@ function restart() {
   sync = undefined;
   setState({ error: undefined, result: undefined });
 
-  const { computer, folder } = getState();
-  if (!useDAFeatures.getState().syncHistory || !computer || !folder) return;
+  const { computer, folder, through } = getState();
+  const isOn = useDAFeatures.getState().syncHistory && !!computer;
+  followTor(isOn && through === "tor" ? computer : undefined, syncHistoryNow);
+  if (!isOn || (through === "folder" && !folder)) return;
   sync = new HistorySync(
     db,
-    folderTransport(computer.id),
+    transport(through, computer.id),
     computer,
     useDAFeatures.getState().syncAIAccess ? sharedAccessRecords : undefined
   );
@@ -105,6 +115,7 @@ function restart() {
 
 /** Runs in at most `delay`: an earlier time already set stays. */
 let runAt = Infinity;
+let runAgain = false;
 function schedule(delay: number) {
   if (!sync || Date.now() + delay >= runAt) return;
   clearTimeout(timer);
@@ -116,7 +127,8 @@ export async function syncHistoryNow() {
   clearTimeout(timer);
   runAt = Infinity;
   const current = sync;
-  if (!current || getState().isRunning) return;
+  if (!current) return;
+  if (getState().isRunning) return void (runAgain = true);
   setState({ isRunning: true });
   try {
     const result = await current.run();
@@ -132,7 +144,8 @@ export async function syncHistoryNow() {
     if (current === sync) setState({ error: (e as Error).message });
   } finally {
     setState({ isRunning: false });
-    schedule(EVERY);
+    schedule(runAgain ? 1000 : EVERY);
+    runAgain = false;
   }
 }
 
@@ -142,6 +155,12 @@ export async function chooseHistoryFolder() {
     setState({ folder });
     restart();
   }
+}
+
+export function setThrough(through: Through) {
+  Config.set(THROUGH, through);
+  setState({ through });
+  restart();
 }
 
 export function renameComputer(name: string) {
@@ -172,12 +191,15 @@ async function thisComputer(): Promise<Computer> {
   return computer;
 }
 
-const folderTransport = (device: string): HistoryTransport => ({
-  list: (account) => desktop!.da.listPacks.query({ account }),
+const transport = (through: Through, device: string): HistoryTransport => ({
+  list: (account) => desktop!.da.listPacks.query({ through, account }),
   read: async (account, device, name) =>
-    fromBase64(await desktop!.da.readPack.query({ account, device, name })),
+    fromBase64(
+      await desktop!.da.readPack.query({ through, account, device, name })
+    ),
   write: async (account, name, bytes) => {
     await desktop!.da.writePack.mutate({
+      through,
       account,
       device,
       name,
@@ -185,7 +207,7 @@ const folderTransport = (device: string): HistoryTransport => ({
     });
   },
   remove: async (account, name) => {
-    await desktop!.da.removePack.mutate({ account, device, name });
+    await desktop!.da.removePack.mutate({ through, account, device, name });
   }
 });
 
@@ -201,7 +223,7 @@ const fromBase64 = (text: string) =>
 
 /** What the settings page says of it. */
 export function describeHistorySync(status: HistorySyncStatus) {
-  if (!status.folder)
+  if (status.through === "folder" && !status.folder)
     return "Choose a folder that a sync tool keeps the same on your computers.";
   if (status.error) return status.error;
   if (!status.lastRun) return "Not synced yet.";
