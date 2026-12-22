@@ -3,7 +3,7 @@
 # (apps/desktop/src/da/tor/process.ts), so that they never stand in for a library of the app's.
 TORDIR="$A/usr/lib/tor"
 LICENCES="$A/usr/share/licenses/tor"
-mkdir -p "$TORDIR" "$LICENCES/texts"
+mkdir -p "$TORDIR" "$LICENCES/texts" "$W/tor-libraries"
 dpkg-deb -x "/cache/$TOR_DEB" "$W/tor"
 install -m 755 "$W/tor/usr/bin/tor" "$TORDIR/tor"
 install -D -m 644 "$W/tor/usr/share/doc/tor/copyright" "$LICENCES/tor/copyright"
