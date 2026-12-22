@@ -24,7 +24,6 @@ import {
   Flex,
   Input,
   Label,
-  Select,
   Text
 } from "@theme-ui/components";
 import { ReactNode } from "react";
@@ -46,6 +45,7 @@ import {
   useAIAccess
 } from "./access";
 import { AddAIToolDialog } from "./add-tool-dialog";
+import { Choice } from "./choice";
 import { AILogDialog } from "./log-dialog";
 import { LEVEL_NAMES } from "./menu";
 
@@ -281,21 +281,18 @@ function Tools() {
           <Text variant="body" sx={{ flex: 1, minWidth: 120 }}>
             {tool.name}
           </Text>
-          <Select
-            data-test-id="ai-tool-profile"
+          <Choice
+            id="ai-tool-profile"
             title="Access profile"
             value={tool.profile}
-            onChange={(e) => changeToolProfile(tool.id, e.target.value)}
-          >
-            {!profiles.some((p) => p.id === tool.profile) && (
-              <option value={tool.profile}>No profile: no access</option>
-            )}
-            {profiles.map(({ id, name }) => (
-              <option key={id} value={id}>
-                {name}
-              </option>
-            ))}
-          </Select>
+            options={[
+              ...profiles.map(({ id, name }) => ({ value: id, title: name })),
+              ...(profiles.some((p) => p.id === tool.profile)
+                ? []
+                : [{ value: tool.profile, title: "No profile: no access" }])
+            ]}
+            onChange={(profile) => changeToolProfile(tool.id, profile)}
+          />
           <Button
             variant="icon"
             title="Remove"
@@ -354,20 +351,18 @@ function Profile({ profile, usedBy }: ProfileProps) {
           else e.target.value = name;
         }}
       />
-      <Select
-        data-test-id="ai-profile-everything"
+      <Choice
+        id="ai-profile-everything"
         title="For everything without a setting of its own"
         value={everything}
-        onChange={(e) =>
-          changeProfile(id, { everything: e.target.value as AccessLevel })
+        options={(Object.keys(LEVEL_NAMES) as AccessLevel[]).map((level) => ({
+          value: level,
+          title: `Everything else: ${LEVEL_NAMES[level].toLowerCase()}`
+        }))}
+        onChange={(level) =>
+          changeProfile(id, { everything: level as AccessLevel })
         }
-      >
-        {(Object.keys(LEVEL_NAMES) as AccessLevel[]).map((level) => (
-          <option key={level} value={level}>
-            Everything else: {LEVEL_NAMES[level].toLowerCase()}
-          </option>
-        ))}
-      </Select>
+      />
       <Label
         variant="text.body"
         sx={{ width: "auto", alignItems: "center", flexShrink: 0 }}

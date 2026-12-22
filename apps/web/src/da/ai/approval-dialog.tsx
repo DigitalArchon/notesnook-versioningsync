@@ -18,7 +18,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 */
 
 import { DiffLine, ProposedChange, diffLines } from "@notesnook/core";
-import { Box, Text } from "@theme-ui/components";
+import { Box, Flex, Text } from "@theme-ui/components";
 import { useEffect, useMemo, useState } from "react";
 import { BaseDialogProps, DialogManager } from "../../common/dialog-manager";
 import Dialog from "../../components/dialog";
@@ -26,15 +26,18 @@ import Dialog from "../../components/dialog";
 /** The window may come up while the user types elsewhere: no key may allow. */
 const BEFORE_ALLOW = 1000;
 
-const COLORS: Record<DiffLine["kind"], object> = {
-  same: { color: "paragraph" },
-  added: { bg: "var(--background-success)", color: "var(--paragraph-success)" },
+const tint = (color: string) => `color-mix(in srgb, ${color} 14%, transparent)`;
+const LOOKS: Record<DiffLine["kind"], { sign: string; sx: object }> = {
+  same: { sign: "", sx: { color: "paragraph-secondary" } },
+  added: { sign: "+", sx: { color: "paragraph", bg: tint("var(--accent)") } },
   removed: {
-    bg: "var(--background-error)",
-    color: "var(--paragraph-error)",
-    textDecoration: "line-through"
+    sign: "−",
+    sx: { color: "paragraph", bg: tint("var(--accent-error)") }
   },
-  skipped: { color: "paragraph-secondary", fontStyle: "italic", py: 1 }
+  skipped: {
+    sign: "",
+    sx: { color: "paragraph-secondary", fontStyle: "italic", py: 1 }
+  }
 };
 
 type ApprovalDialogProps = BaseDialogProps<boolean> & {
@@ -78,12 +81,7 @@ export const ApprovalDialog = DialogManager.register(function ApprovalDialog({
       isOpen={true}
       width={640}
       title={`${tool} wants to ${what}`}
-      description={`${change.title}${
-        change.kind === "create"
-          ? ""
-          : "\nWhat is there now stays in the note's version history."
-      }`}
-      sx={{ "[data-test-id=dialog-title] + *": { whiteSpace: "pre-line" } }}
+      description={change.title}
       onClose={() => onClose(false)}
       negativeButton={{
         text: `Refuse (${left})`,
@@ -95,6 +93,11 @@ export const ApprovalDialog = DialogManager.register(function ApprovalDialog({
         onClick: () => onClose(true)
       }}
     >
+      {change.kind !== "create" && (
+        <Text as="div" variant="subBody" sx={{ mb: 1 }}>
+          What is there now stays in the note's version history.
+        </Text>
+      )}
       <Box
         data-test-id="ai-approval-change"
         sx={{
@@ -105,22 +108,28 @@ export const ApprovalDialog = DialogManager.register(function ApprovalDialog({
         }}
       >
         {lines.map(({ kind, text }, at) => (
-          <Text
-            key={at}
-            as="div"
-            variant="body"
-            data-kind={kind}
-            sx={{
-              px: 2,
-              whiteSpace: "pre-wrap",
-              overflowWrap: "anywhere",
-              minHeight: "1.5em",
-              userSelect: "text",
-              ...COLORS[kind]
-            }}
-          >
-            {text}
-          </Text>
+          <Flex key={at} sx={{ px: 1, ...LOOKS[kind].sx }}>
+            <Text
+              variant="body"
+              sx={{ width: 16, flexShrink: 0, color: "inherit" }}
+            >
+              {LOOKS[kind].sign}
+            </Text>
+            <Text
+              variant="body"
+              data-kind={kind}
+              sx={{
+                flex: 1,
+                color: "inherit",
+                whiteSpace: "pre-wrap",
+                overflowWrap: "anywhere",
+                minHeight: "1.5em",
+                userSelect: "text"
+              }}
+            >
+              {text}
+            </Text>
+          </Flex>
         ))}
       </Box>
     </Dialog>

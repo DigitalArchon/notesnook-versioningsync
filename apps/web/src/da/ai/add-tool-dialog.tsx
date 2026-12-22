@@ -17,14 +17,15 @@ You should have received a copy of the GNU General Public License
 along with this program.  If not, see <http://www.gnu.org/licenses/>.
 */
 
-import { Button, Flex, Label, Select, Text } from "@theme-ui/components";
-import { useState } from "react";
+import { Button, Flex, Label, Text } from "@theme-ui/components";
+import { ReactNode, useState } from "react";
 import { BaseDialogProps, DialogManager } from "../../common/dialog-manager";
 import Dialog from "../../components/dialog";
 import Field from "../../components/field";
 import { writeToClipboard } from "../../utils/clipboard";
 import { showToast } from "../../utils/toast";
 import { addTool, changeAIAccess, useAIAccess } from "./access";
+import { Choice } from "./choice";
 import { CLIENTS, Setup, freeName } from "./clients";
 
 export const AddAIToolDialog = DialogManager.register(function AddAIToolDialog({
@@ -90,16 +91,20 @@ export const AddAIToolDialog = DialogManager.register(function AddAIToolDialog({
       }}
     >
       <Flex sx={{ flexDirection: "column", gap: 2 }}>
-        <Choice
-          label="The tool"
-          id="ai-tool-client"
-          value={client}
-          options={Object.entries(CLIENTS).map(([id, { name }]) => [id, name])}
-          onChange={(client) => {
-            setClient(client);
-            setName(freeName(client, taken));
-          }}
-        />
+        <Labelled label="The tool">
+          <Choice
+            id="ai-tool-client"
+            value={client}
+            options={Object.entries(CLIENTS).map(([value, { name }]) => ({
+              value,
+              title: name
+            }))}
+            onChange={(client) => {
+              setClient(client);
+              setName(freeName(client, taken));
+            }}
+          />
+        </Labelled>
         <Field
           id="ai-tool-name"
           label="Its name here"
@@ -107,13 +112,17 @@ export const AddAIToolDialog = DialogManager.register(function AddAIToolDialog({
           maxLength={60}
           onChange={(e) => setName(e.target.value)}
         />
-        <Choice
-          label="Access profile"
-          id="ai-tool-profile"
-          value={profile}
-          options={profiles.map(({ id, name }) => [id, name])}
-          onChange={setProfile}
-        />
+        <Labelled label="Access profile">
+          <Choice
+            id="ai-tool-profile"
+            value={profile}
+            options={profiles.map(({ id, name }) => ({
+              value: id,
+              title: name
+            }))}
+            onChange={setProfile}
+          />
+        </Labelled>
         {CLIENTS[client].isHttp && (
           <Text variant="subBody">
             This turns on access over HTTP, on this computer only.
@@ -129,28 +138,11 @@ const isEmpty = (profile?: { everything: string; rules: object }) =>
   (profile.everything === "none" &&
     Object.values(profile.rules).every((level) => level === "none"));
 
-type ChoiceProps = {
-  label: string;
-  id: string;
-  value: string;
-  options: string[][];
-  onChange: (value: string) => void;
-};
-function Choice({ label, id, value, options, onChange }: ChoiceProps) {
+function Labelled(props: { label: string; children: ReactNode }) {
   return (
     <Label variant="text.body" sx={{ flexDirection: "column", gap: 1 }}>
-      {label}
-      <Select
-        data-test-id={id}
-        value={value}
-        onChange={(e) => onChange(e.target.value)}
-      >
-        {options.map(([value, title]) => (
-          <option key={value} value={value}>
-            {title}
-          </option>
-        ))}
-      </Select>
+      {props.label}
+      {props.children}
     </Label>
   );
 }
