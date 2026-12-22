@@ -668,6 +668,11 @@ export function Editor(props: EditorProps) {
           const link = await NoteLinkingDialog.show({ attributes });
           return link || undefined;
         }}
+        onUnsavedEdit={() => {
+          const { getSession } = useEditorStore.getState();
+          if (getSession(id, ["default"])?.saveState !== SaveState.NotSaved)
+            setEditorSaveState(id, SaveState.NotSaved);
+        }}
         onAutoSaveDisabled={() => {
           setEditorSaveState(id, SaveState.NotSaved);
           if (autoSaveToast.show === false) return;

@@ -23,6 +23,9 @@
 > - theme updates are only looked for in the theme store, and applied only when you choose;
 > - signed out, it doesn't check the connection with Notesnook's server;
 > - installing a theme doesn't send your user ID;
+> - a new vault password goes to all locked notes at once or to none, and is the one used from then on;
+> - logging out asks first when the backup you chose to make has failed;
+> - every unsaved edit in a very large note is marked as one, and saved when you close its tab;
 > - spell-check dictionaries are fetched over HTTPS, from Notesnook's server and never from Google.
 >
 > It is released only as an AppImage, whose build anyone can

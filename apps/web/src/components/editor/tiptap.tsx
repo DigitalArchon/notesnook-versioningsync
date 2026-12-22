@@ -99,6 +99,8 @@ type TipTapProps = {
   onAttachFile?: (file: File) => void;
   onFocus?: () => void;
   onAutoSaveDisabled: () => void;
+  /** An edit that isn't saved by itself, in a note too large for that. */
+  onUnsavedEdit: () => void;
   content?: () => string | undefined;
   readonly?: boolean;
   spellcheck?: boolean;
@@ -178,6 +180,7 @@ function TipTap(props: TipTapProps) {
     onContentChange,
     onFocus = () => {},
     onAutoSaveDisabled,
+    onUnsavedEdit,
     content,
     editorContainer,
     readonly,
@@ -335,7 +338,7 @@ function TipTap(props: TipTapProps) {
         if (ignoreEdit || preventSave || !editor.isEditable || !onChange)
           return;
 
-        if (!autoSave.current) return;
+        if (!autoSave.current) return onUnsavedEdit();
 
         onChange(
           () => getHTMLFromFragment(editor.state.doc.content, editor.schema),

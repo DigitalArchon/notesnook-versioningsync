@@ -994,6 +994,10 @@ class EditorStore extends BaseStore<EditorStore> {
     if (partial.note?.readonly) return;
 
     await saveMutex.runExclusive(async () => {
+      // a new title or a pin doesn't save what was typed in a large note
+      const isContentUnsaved =
+        !partial.content &&
+        this.getSession(id, ["default"])?.saveState === SaveState.NotSaved;
       this.setSaveState(id, 0);
       try {
         // Get session again as it might have changed to default.
@@ -1100,7 +1104,15 @@ class EditorStore extends BaseStore<EditorStore> {
         setDocumentTitle(
           useSettingStore.getState().hideNoteTitle ? undefined : note.title
         );
-        this.setSaveState(id, SaveState.Saved);
+        // nor does this save an edit made since it began
+        const isEditedSince =
+          this.getSession(id, ["default"])?.saveState === SaveState.NotSaved;
+        this.setSaveState(
+          id,
+          isContentUnsaved || isEditedSince
+            ? SaveState.NotSaved
+            : SaveState.Saved
+        );
       } catch (err) {
         showToast(
           "error",
