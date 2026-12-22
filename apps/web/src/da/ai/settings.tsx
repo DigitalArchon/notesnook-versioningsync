@@ -341,6 +341,7 @@ function Profile({ profile, usedBy }: ProfileProps) {
   return (
     <Row data-test-id="ai-profile">
       <Input
+        key={name} // so that it follows a new name from another computer
         defaultValue={name}
         maxLength={60}
         title="The profile's name"
