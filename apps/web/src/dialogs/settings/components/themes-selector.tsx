@@ -42,6 +42,8 @@ import { showFilePicker, readFile } from "../../../utils/file-picker";
 import { VirtualizedGrid } from "../../../components/virtualized-grid";
 import { ThemeDetailsDialog } from "../../theme-details-dialog";
 import { strings } from "@notesnook/intl";
+import { IS_DA_FORK } from "../../../da/fork";
+import { ThemeUpdates } from "../../../da/theme-updates";
 
 const ThemesClient = ThemesTRPC.createClient({
   links: [
@@ -130,7 +132,8 @@ function ThemesList() {
         const fullTheme = await ThemesRouter.installTheme.query({
           id: theme.id,
           compatibilityVersion: THEME_COMPATIBILITY_VERSION,
-          userId: user?.id
+          // DA fork: no user ID, which is only used to count installs
+          userId: IS_DA_FORK ? undefined : user?.id
         });
         if (!fullTheme) return;
         setCurrentTheme(fullTheme);
@@ -150,6 +153,7 @@ function ThemesList() {
 
   return (
     <>
+      <ThemeUpdates />
       <Input
         placeholder={strings.searchThemes()}
         sx={{ mt: 2 }}

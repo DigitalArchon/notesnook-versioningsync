@@ -45,6 +45,7 @@ import { useEditorManager } from "../components/editor/manager";
 import { exitFullscreen } from "../utils/fullscreen";
 import { getCurrentPreset } from "../common/toolbar-config";
 import { NavigationTabItem } from "../components/navigation-menu";
+import { IS_DA_FORK } from "../da/fork";
 
 type SyncState =
   | "synced"
@@ -136,6 +137,9 @@ class AppStore extends BaseStore<AppStore> {
       if (status === "offline") {
         await this.abortSync("offline");
       } else {
+        // DA fork: signed out there is nothing to sync, so contact no server
+        if (IS_DA_FORK && !(await db.user.getUser())) return;
+
         // a slight delay to make sure sockets are open and can be connected
         // to. Otherwise, this fails miserably.
         await networkCheck.waitForInternet();

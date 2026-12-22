@@ -28,6 +28,7 @@ import {
   ThemeLight
 } from "@notesnook/theme";
 import { ThemesRouter } from "../common/themes-router";
+import { IS_DA_FORK } from "../da/fork";
 
 type ColorScheme = "dark" | "light";
 class ThemeStore extends BaseStore<ThemeStore> {
@@ -110,6 +111,10 @@ function getTheme(colorScheme: ColorScheme) {
 }
 
 async function updateTheme(theme: ThemeDefinition) {
+  // DA fork: theme updates are offered in the theme store (da/theme-updates),
+  // never fetched and applied by themselves
+  if (IS_DA_FORK) return theme;
+
   const { id, version } = theme;
   try {
     const updatedTheme = await ThemesRouter.updateTheme.query({
