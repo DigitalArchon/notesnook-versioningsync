@@ -57,6 +57,8 @@ export type Pack = {
   device: { id: string; name: string };
   versions: PackedVersion[];
   markers: Marker[];
+  /** AI access rules, when they sync too. */
+  access?: unknown[];
 };
 
 export class IncompletePackError extends Error {}

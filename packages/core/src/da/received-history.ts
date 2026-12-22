@@ -140,7 +140,7 @@ export class ReceivedHistory {
 
     const title = (await this.db.notes.collection.get(noteId))?.title || "";
     // what is replaced may itself have been received, and not be in history
-    if (!(await this.isInHistory(noteId, local.data)))
+    if (!(await isInHistory(this.db, noteId, local.data)))
       await this.add(noteId, local, title);
     this.kept.set(noteId, await this.add(noteId, remote, title));
   }
@@ -183,24 +183,6 @@ export class ReceivedHistory {
     await this.db.noteHistory.sessionContent.collection.put([sessionContent]);
     await this.db.noteHistory.collection.put([session]);
     return id;
-  }
-
-  /** Whether one of the note's latest versions has this very content. */
-  private async isInHistory(noteId: string, data: ContentItem["data"]) {
-    const latest = await this.db
-      .sql()
-      .selectFrom("notehistory")
-      .innerJoin(
-        "sessioncontent",
-        "sessioncontent.id",
-        "notehistory.sessionContentId"
-      )
-      .where("notehistory.noteId", "==", noteId)
-      .orderBy("notehistory.dateModified", "desc")
-      .limit(10)
-      .select("sessioncontent.data")
-      .execute();
-    return latest.some((version) => sameData(parse(version.data), data));
   }
 
   /**
@@ -273,6 +255,28 @@ export class ReceivedHistory {
       }
     }
   }
+}
+
+/** Whether one of the note's latest versions has this very content. */
+export async function isInHistory(
+  db: Database,
+  noteId: string,
+  data: ContentItem["data"]
+) {
+  const latest = await db
+    .sql()
+    .selectFrom("notehistory")
+    .innerJoin(
+      "sessioncontent",
+      "sessioncontent.id",
+      "notehistory.sessionContentId"
+    )
+    .where("notehistory.noteId", "==", noteId)
+    .orderBy("notehistory.dateModified", "desc")
+    .limit(10)
+    .select("sessioncontent.data")
+    .execute();
+  return latest.some((version) => sameData(parse(version.data), data));
 }
 
 function isContent(item: Item): item is ContentItem {

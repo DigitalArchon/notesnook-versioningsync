@@ -462,3 +462,40 @@ test("versions from other computers are never collected for Notesnook's server",
     for (const item of chunk.items)
       expect(rows.map((row) => row.id)).not.toContain(item.id);
 });
+
+test("access rules go along, both ways, and settle", async () => {
+  const folder = new Folder();
+  const a = await computer(folder, "computera");
+  const b = await computer(folder, "computerb");
+  const has: Record<string, { clock: number; what: string }[]> = {
+    a: [{ clock: 1, what: "from a" }],
+    b: []
+  };
+  const share = (name: string, c: Computer) =>
+    new HistorySync(
+      c.db,
+      folder.for(c.id),
+      { id: c.id, name },
+      {
+        all: () => has[name],
+        merge: (records) => {
+          for (const record of records as any[])
+            if (!has[name].some((r) => r.what === record.what))
+              has[name].push(record);
+        }
+      }
+    );
+  const [sa, sb] = [share("a", a), share("b", b)];
+  await sa.run();
+  await sb.run();
+  expect(has.b).toEqual([{ clock: 1, what: "from a" }]);
+  has.b.push({ clock: 2, what: "from b" });
+  for (let i = 0; i < 3; i++) for (const s of [sb, sa]) await s.run();
+  expect(has.a).toEqual(has.b);
+  const files = [...folder.files.keys()];
+  for (const s of [sb, sa]) await s.run();
+  expect([...folder.files.keys()]).toEqual(files);
+  // a computer that doesn't share them neither reads nor loses them
+  await b.sync.run();
+  expect(has.a).toHaveLength(2);
+});

@@ -52,6 +52,16 @@ export {
   type HistorySyncResult,
   type HistoryTransport
 } from "./da/history-sync.js";
+export * from "./da/access.js";
+export * from "./da/access-rules.js";
+export {
+  NoteTools,
+  toolOfSession,
+  type NoteToolsHooks,
+  type ProposedChange,
+  type ToolDefinition,
+  type ToolResult
+} from "./da/note-tools.js";
 export { default as DataURL } from "./utils/dataurl.js";
 export { type ResolveInternalLink } from "./content-types/tiptap.js";
 export type * from "./api/wrapped.js";

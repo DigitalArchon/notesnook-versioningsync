@@ -57,6 +57,12 @@ export interface HistoryTransport {
 
 export type HistorySyncDevice = { id: string; name: string };
 
+/** Something small that goes along: AI access rules. Merging is its own affair. */
+export type SharedRecords = {
+  all(): { clock: number }[];
+  merge(records: unknown[]): void;
+};
+
 export type HistorySyncResult = {
   /** Versions that came from other computers in this run. */
   received: number;
@@ -106,7 +112,8 @@ export class HistorySync {
   constructor(
     private readonly db: Database,
     private readonly transport: HistoryTransport,
-    private readonly device: HistorySyncDevice
+    private readonly device: HistorySyncDevice,
+    private readonly shared?: SharedRecords
   ) {
     if (!/^[a-z0-9]{8,32}$/.test(device.id))
       throw new Error(
@@ -221,6 +228,7 @@ export class HistorySync {
         const pack = await openPack(bytes, name, device, account, keys);
         const versions = pack.versions.filter((v) => isValid(v, device));
         addMarkers(state.markers, pack.markers);
+        if (!isOwn && pack.access) this.shared?.merge(pack.access);
         result.received += await this.takeIn(versions, state, isOwn);
         if (isOwn)
           // written by this computer before it signed out, or just before it
@@ -229,7 +237,9 @@ export class HistorySync {
             name,
             keyId: "",
             ids: versions.map((v) => this.rowId(v.id)),
-            ...(pack.markers.length ? { hasMarkers: true as const } : {})
+            ...(pack.markers.length || pack.access?.length
+              ? { hasMarkers: true as const }
+              : {})
           });
         else {
           state.read[path] = true;
@@ -385,18 +395,23 @@ export class HistorySync {
         (fresh.length > 0 && live < MAX_PACK_VERSIONS / 2)
       );
     });
-    const markers = signature(state.markers);
+    const access = this.shared?.all() || [];
+    const markers = signature(state.markers, access);
     const markerPacks = state.packs.filter((pack) => pack.hasMarkers);
     const markersChanged =
-      state.markers.length > 0 &&
+      (state.markers.length > 0 || access.length > 0) &&
       (markers !== state.publishedMarkers ||
         markerPacks.some((pack) => pack.keyId && pack.keyId !== key.id));
     if (!fresh.length && !again.length && !markersChanged) return 0;
 
     const written: State["packs"] = [];
-    const write = async (versions: PackedVersion[], markers: Marker[]) => {
+    const write = async (
+      versions: PackedVersion[],
+      markers: Marker[],
+      access?: unknown[]
+    ) => {
       const { bytes, name } = await sealPack(
-        { v: 1, device: this.device, versions, markers },
+        { v: 1, device: this.device, versions, markers, access },
         key,
         account
       );
@@ -405,7 +420,7 @@ export class HistorySync {
         name,
         keyId: key.id,
         ids: versions.map((v) => this.rowId(v.id)),
-        ...(markers.length ? { hasMarkers: true as const } : {})
+        ...(versions.length ? {} : { hasMarkers: true as const })
       });
     };
 
@@ -427,7 +442,7 @@ export class HistorySync {
       }
     if (versions.length) await write(versions, []);
     // markers are few and small: always all of them, in a pack of their own
-    if (markersChanged) await write([], state.markers);
+    if (markersChanged) await write([], state.markers, access);
 
     // the new packs are written before the ones they replace go
     const replaced = new Set(again.map((pack) => pack.name));
@@ -483,8 +498,13 @@ const noteOf = (rowId: string) => rowId.split("_")[0];
 const withoutDevice = (id: string) => id.replace(/_from-[a-z0-9]+-/, "_");
 
 /** Changes whenever a marker is added or moved on. */
-const signature = (markers: Marker[]) =>
-  `${markers.length}/${markers.reduce((sum, m) => sum + m.at, 0)}`;
+const signature = (markers: Marker[], access: { clock: number }[]) =>
+  [
+    markers.length,
+    markers.reduce((sum, m) => sum + m.at, 0),
+    access.length,
+    access.reduce((sum, record) => sum + record.clock, 0)
+  ].join("/");
 
 function deletions(markers: Marker[]) {
   const versions = new Set<string>();
