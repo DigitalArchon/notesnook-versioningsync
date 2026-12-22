@@ -118,22 +118,35 @@ export const DAConfigSettings: SettingsGroup[] = [
       feature(
         "fullerHistory",
         "Fuller version history",
-        "Also keeps versions of notes you edit on your phone and other " +
-          'devices, marked "received". Locking a note on another device ' +
-          "removes its readable versions here. Deleting it permanently clears " +
-          "its history. Locked versions follow vault password changes."
+        [
+          "Notesnook keeps versions only of what you type on this computer. " +
+            "With this on, an edit from your phone or another device is kept " +
+            'as well when it syncs here, marked "received".',
+          "It works on its own, from the moment you turn it on. What it keeps " +
+            "stays on this computer, unless you also sync version history " +
+            "below. Several edits made while this computer was off usually " +
+            "arrive as one version.",
+          "Locking a note on another device removes its readable versions " +
+            "here, and deleting it permanently clears its history. Locked " +
+            "versions still open after you change the vault password."
+        ].join("\n")
       ),
       {
         ...feature(
           "syncHistory",
           "Sync version history between your computers",
-          "Notesnook keeps versions only on the computer they were made on. " +
-            "This keeps them the same on all of yours, through a folder a sync " +
-            "tool shares between them (DA Drive, Syncthing, Dropbox, Google " +
-            "Drive, a network share), or directly through Tor. They are " +
-            "encrypted with your account's key first, and never go to " +
-            "Notesnook's server. Local-only notes stay on this computer. " +
-            "Disabling sync on this device pauses history sync too."
+          [
+            "Notesnook keeps versions only on the computer they were made on. " +
+              "This keeps them the same on all of yours, through a folder a " +
+              "sync tool shares between them (DA Drive, Syncthing, Dropbox, " +
+              "Google Drive, a network share), or directly through Tor. Turn " +
+              "it on for each of them.",
+            "Edits from your phone are included only with Fuller version " +
+              "history on as well.",
+            "Versions are encrypted with your account's key first, and never " +
+              "go to Notesnook's server. Local-only notes stay on this " +
+              "computer. Disabling sync on this device pauses history sync too."
+          ].join("\n")
         ),
         isHidden: () => !IS_DESKTOP_APP
       },
