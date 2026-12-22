@@ -19,6 +19,15 @@ const LICENSE = [
   ""
 ];
 
+// The fork's own files (in a da/ folder) carry the same licence with their own copyright.
+const DA_LICENSE = LICENSE.map((line) =>
+  line.startsWith("This file is part of")
+    ? "This file is part of Digital Archon's unofficial fork of Notesnook"
+    : line.startsWith("Copyright (C)")
+    ? "Copyright (C) 2026 Digital Archon"
+    : line
+);
+
 module.exports = {
   env: {
     browser: true,
@@ -92,6 +101,10 @@ module.exports = {
     }
   },
   overrides: [
+    {
+      files: ["**/da/**/*.{jsx,tsx,ts,js}"],
+      rules: { "header/header": ["error", "block", DA_LICENSE, 1] }
+    },
     {
       files: ["apps/web/__e2e__/**/**/*.{jsx,tsx,ts,js}"],
       rules: { "react-hooks/rules-of-hooks": "off" }

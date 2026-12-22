@@ -1,0 +1,114 @@
+/*
+This file is part of Digital Archon's unofficial fork of Notesnook
+
+Copyright (C) 2026 Digital Archon
+
+This program is free software: you can redistribute it and/or modify
+it under the terms of the GNU General Public License as published by
+the Free Software Foundation, either version 3 of the License, or
+(at your option) any later version.
+
+This program is distributed in the hope that it will be useful,
+but WITHOUT ANY WARRANTY; without even the implied warranty of
+MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+GNU General Public License for more details.
+
+You should have received a copy of the GNU General Public License
+along with this program.  If not, see <http://www.gnu.org/licenses/>.
+*/
+
+import { Extension } from "../components/icons";
+import { SectionGroup, SettingsGroup } from "../dialogs/settings/types";
+import { FORK_NOTICE, FORK_REPO_URL } from "./fork";
+
+// DA Config strings are English only for now: they live here, not in
+// @notesnook/intl, so that rebasing onto upstream never touches its catalogs.
+
+export const DASectionGroup: SectionGroup = {
+  key: "da",
+  title: "Unofficial fork",
+  sections: [{ key: "da-config", title: "DA Config", icon: Extension }]
+};
+
+const openForkPage = {
+  type: "button" as const,
+  action: () => void window.open(FORK_REPO_URL, "_blank"),
+  title: "Open the fork's page",
+  variant: "secondary" as const
+};
+
+export const DAConfigSettings: SettingsGroup[] = [
+  {
+    key: "da-fork",
+    section: "da-config",
+    header: "Unofficial fork",
+    settings: [
+      {
+        key: "da-fork-notice",
+        keywords: ["fork", "unofficial", "da config", "digital archon"],
+        title: "An unofficial fork of Notesnook",
+        description: FORK_NOTICE,
+        components: [openForkPage]
+      }
+    ]
+  },
+  {
+    key: "da-features",
+    section: "da-config",
+    header: "Features",
+    settings: [
+      {
+        key: "da-no-features",
+        title: "No features yet",
+        description:
+          "Each of the fork's features will appear here with a switch of its " +
+          "own, off until you turn it on. With every switch off, the app " +
+          "works exactly as Notesnook does.",
+        components: []
+      }
+    ]
+  }
+];
+
+export const DAAboutSettings: SettingsGroup[] = [
+  {
+    key: "da-fork-about",
+    section: "about",
+    header: "Unofficial fork",
+    settings: [
+      {
+        key: "da-fork-about-notice",
+        title: "An unofficial fork of Notesnook",
+        description: FORK_NOTICE,
+        components: [openForkPage]
+      }
+    ]
+  }
+];
+
+export const DASupportSettings: SettingsGroup[] = [
+  {
+    key: "da-fork-support",
+    section: "support",
+    header: "This fork",
+    settings: [
+      {
+        key: "da-fork-report",
+        title: "Report a problem with this fork",
+        description:
+          "Problems with this build, or with any DA Config feature, go to the " +
+          "fork's issue tracker on GitHub, not to Notesnook. Problems with " +
+          "your Notesnook account or its sync can still go to Notesnook's " +
+          "support, below.",
+        components: [
+          {
+            type: "button",
+            action: () => void window.open(`${FORK_REPO_URL}/issues`, "_blank"),
+            title: "Open the issue tracker",
+            variant: "secondary"
+          }
+        ]
+      }
+    ]
+  }
+];

@@ -33,6 +33,7 @@ import {
 import { desktop } from "../../common/desktop-bridge";
 import { ConfirmDialog } from "../confirm";
 import { checkFeature } from "../../common";
+import { IS_DA_FORK } from "../../da/fork";
 
 export const BehaviourSettings: SettingsGroup[] = [
   {
@@ -313,6 +314,7 @@ export const BehaviourSettings: SettingsGroup[] = [
         onStateChange: (listener) =>
           useSettingStore.subscribe((s) => s.autoUpdates, listener),
         isHidden: () =>
+          IS_DA_FORK ||
           useSettingStore.getState().isFlatpak ||
           useSettingStore.getState().isSnap ||
           useSettingStore.getState().isPortable,

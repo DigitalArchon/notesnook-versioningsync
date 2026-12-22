@@ -230,7 +230,8 @@ module.exports = {
       ]
     }
   },
-  extraResources: ["app-update.yml", "./assets/**"],
+  // DA fork: no app-update.yml, so electron-updater has no feed to fetch
+  extraResources: ["./assets/**"],
   extraMetadata: {
     main: path.join(buildRoot, "build", "electron.js")
   },
@@ -238,12 +239,6 @@ module.exports = {
     buildResources: "assets",
     output: outputDir
   },
-  publish: [
-    {
-      provider: "github",
-      repo: "notesnook",
-      owner: "streetwriters",
-      channel: isBeta ? "beta" : "latest"
-    }
-  ]
+  // DA fork: never publish to, or point updates at, Notesnook's releases
+  publish: null
 };

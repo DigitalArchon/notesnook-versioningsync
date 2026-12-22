@@ -84,6 +84,12 @@ import { InboxSettings } from "./inbox-settings";
 import { withFeatureCheck } from "../../common";
 import { NotesnookCircleSettings } from "./notesnook-circle-settings";
 import { hashNavigate } from "../../navigation";
+import {
+  DAAboutSettings,
+  DAConfigSettings,
+  DASectionGroup,
+  DASupportSettings
+} from "../../da/settings";
 
 type SettingsDialogProps = BaseDialogProps<false> & {
   activeSection?: SectionKeys;
@@ -173,7 +179,8 @@ const sectionGroups: SectionGroup[] = [
       { key: "support", title: strings.helpAndSupport(), icon: Documentation },
       { key: "about", title: strings.about(), icon: About }
     ]
-  }
+  },
+  DASectionGroup
 ];
 
 const SettingsGroups = [
@@ -196,7 +203,10 @@ const SettingsGroups = [
   ...SubscriptionSettings,
   ...ServersSettings,
   ...InboxSettings,
-  ...NotesnookCircleSettings
+  ...NotesnookCircleSettings,
+  ...DAConfigSettings,
+  ...DAAboutSettings,
+  ...DASupportSettings
 ];
 
 // Thoughts:

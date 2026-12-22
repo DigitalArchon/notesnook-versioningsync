@@ -30,6 +30,7 @@ import { isDevelopment } from "./utils";
 import { registerProtocol, PROTOCOL_URL } from "./utils/protocol";
 import { setupCheckout } from "./utils/checkout";
 import { configureAutoUpdater } from "./utils/autoupdater";
+import { IS_DA_FORK } from "./da/fork";
 import { getBackgroundColor, getTheme, setTheme } from "./utils/theme";
 import { setupMenu } from "./utils/menu";
 import { WindowState } from "./utils/window-state";
@@ -251,7 +252,7 @@ app.once("ready", async () => {
   if (!isDevelopment()) registerProtocol();
   await createWindow();
   await migrateBackupDirectory();
-  await configureAutoUpdater();
+  if (!IS_DA_FORK) await configureAutoUpdater();
 });
 
 app.once("window-all-closed", () => {

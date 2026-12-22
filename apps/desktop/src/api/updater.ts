@@ -25,6 +25,7 @@ import { z } from "zod";
 import { config } from "../utils/config";
 import { app } from "electron";
 import { isFlatpak, isPortable, isSnap } from "../utils";
+import { IS_DA_FORK } from "../da/fork";
 
 type UpdateInfo = { version: string };
 type Progress = { percent: number };
@@ -32,13 +33,16 @@ type Progress = { percent: number };
 const t = initTRPC.create();
 let cancellationToken: CancellationToken | undefined = undefined;
 let downloadTimeout: NodeJS.Timeout | undefined = undefined;
-const updatesSupported = !isFlatpak() && !isSnap() && !isPortable();
+const updatesSupported =
+  !IS_DA_FORK && !isFlatpak() && !isSnap() && !isPortable();
 export const updaterRouter = t.router({
   autoUpdates: t.procedure.query(
     () => updatesSupported && config.automaticUpdates
   ),
   releaseTrack: t.procedure.query(() => config.releaseTrack),
-  install: t.procedure.query(() => autoUpdater.quitAndInstall()),
+  install: t.procedure.query(
+    () => updatesSupported && autoUpdater.quitAndInstall()
+  ),
   download: t.procedure.query(async () => {
     if (!updatesSupported || cancellationToken) return;
     clearTimeout(downloadTimeout);

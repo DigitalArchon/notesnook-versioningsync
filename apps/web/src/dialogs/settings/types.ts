@@ -42,7 +42,8 @@ const SectionKeys = [
   "developer",
   "about",
   "inbox",
-  "circle"
+  "circle",
+  "da-config"
 ] as const;
 
 export type SectionKeys = (typeof SectionKeys)[number];
@@ -52,7 +53,8 @@ export type SectionGroupKeys =
   | "customization"
   | "import-export"
   | "security"
-  | "other";
+  | "other"
+  | "da";
 
 export type SectionGroup = {
   key: SectionGroupKeys;

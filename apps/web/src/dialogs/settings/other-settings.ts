@@ -27,6 +27,7 @@ import { clearLogs, downloadLogs } from "../../utils/logger";
 import { useAutoUpdateStore } from "../../hooks/use-auto-updater";
 import { IssueDialog } from "../issue-dialog";
 import { strings } from "@notesnook/intl";
+import { IS_DA_FORK } from "../../da/fork";
 import { desktop } from "../../common/desktop-bridge";
 import { TaskManager } from "../../common/task-manager";
 import { useStore as useSettingStore } from "../../stores/setting-store";
@@ -60,6 +61,7 @@ export const AboutSettings: SettingsGroup[] = [
             variant: "secondary"
           };
           if (
+            IS_DA_FORK ||
             useSettingStore.getState().isFlatpak ||
             useSettingStore.getState().isSnap ||
             useSettingStore.getState().isPortable
@@ -90,6 +92,7 @@ export const AboutSettings: SettingsGroup[] = [
         title: strings.releaseTrack(),
         description: strings.releaseTrackDesc(),
         isHidden: () =>
+          IS_DA_FORK ||
           useSettingStore.getState().isFlatpak ||
           useSettingStore.getState().isSnap ||
           useSettingStore.getState().isPortable,
@@ -344,6 +347,7 @@ export const SupportSettings: SettingsGroup[] = [
         key: "report-issue",
         title: strings.reportAnIssue(),
         description: strings.reportAnIssueDesc(),
+        isHidden: () => IS_DA_FORK,
         components: [
           {
             type: "button",
