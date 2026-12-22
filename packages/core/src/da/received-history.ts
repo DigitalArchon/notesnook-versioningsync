@@ -38,6 +38,13 @@ export function isReceivedSession(sessionId: string) {
   return sessionId.includes(RECEIVED);
 }
 
+/** A version of a locked note, encrypted with the vault's new password. */
+export type Reencrypted = {
+  session: HistorySession;
+  original: string;
+  data: SessionContentItem["data"];
+};
+
 type Received = {
   remote: ContentItem;
   local: ContentItem;
@@ -261,18 +268,14 @@ export class ReceivedHistory {
    * with the old one, which the history view would no longer open, and
    * restoring one would put old-password text into the note.
    */
-  async changeVaultPassword(
+  async reencrypt(
     noteId: string,
     oldPassword: string,
     newPassword: string
-  ) {
-    if (!this.enabled) return;
+  ): Promise<Reencrypted[]> {
+    if (!this.enabled) return [];
     const storage = this.db.storage();
-    const rewrites: {
-      session: HistorySession;
-      original: string;
-      data: SessionContentItem["data"];
-    }[] = [];
+    const versions: Reencrypted[] = [];
     for (const session of await this.db.noteHistory.get(noteId).items()) {
       const content = await this.db.noteHistory.sessionContent.get(
         session.sessionContentId
@@ -285,38 +288,35 @@ export class ReceivedHistory {
         // Already using the new password, or from an older vault.
         continue;
       }
-      rewrites.push({
+      versions.push({
         session,
         original: content.data.cipher,
         data: await storage.encrypt({ password: newPassword }, text)
       });
     }
-    if (!rewrites.length) return;
-    await this.db.transaction(async (tx) => {
-      const revisions = (await tx.kv().read("daHistoryRevisions")) || {};
-      for (const { session, original, data } of rewrites) {
-        const { sessionContentId, id } = session;
-        const latest = await tx.noteHistory.sessionContent.get(
-          sessionContentId
-        );
-        if (
-          !latest ||
-          !isCipher(latest.data) ||
-          latest.data.cipher !== original
-        )
-          continue;
-        await tx.noteHistory.sessionContent.collection.update(
-          [sessionContentId],
-          { data },
-          { modify: false, sendEvent: false }
-        );
-        revisions[id] = {
-          revision: (revisions[id]?.revision || 0) + 1,
-          local: true
-        };
-      }
-      await tx.kv().write("daHistoryRevisions", revisions);
-    });
+    return versions;
+  }
+
+  /** Stores them, in the transaction that changes the password. */
+  static async replace(tx: Database, versions: Reencrypted[]) {
+    if (!versions.length) return;
+    const revisions = (await tx.kv().read("daHistoryRevisions")) || {};
+    for (const { session, original, data } of versions) {
+      const { sessionContentId, id } = session;
+      const latest = await tx.noteHistory.sessionContent.get(sessionContentId);
+      if (!latest || !isCipher(latest.data) || latest.data.cipher !== original)
+        continue;
+      await tx.noteHistory.sessionContent.collection.update(
+        [sessionContentId],
+        { data },
+        { modify: false, sendEvent: false }
+      );
+      revisions[id] = {
+        revision: (revisions[id]?.revision || 0) + 1,
+        local: true
+      };
+    }
+    await tx.kv().write("daHistoryRevisions", revisions);
   }
 }
 

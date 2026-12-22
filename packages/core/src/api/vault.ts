@@ -18,12 +18,12 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 */
 
 import { Cipher } from "@notesnook/crypto";
+import { Mutex } from "async-mutex";
 import Database from "./index.js";
 import { EVENTS } from "../common.js";
 import { isCipher } from "../utils/crypto.js";
 import { Note, NoteContent } from "../types.js";
-import { logger } from "../logger.js";
-import { ReceivedHistory } from "../da/received-history.js";
+import { changeVaultPassword } from "../da/vault-password.js";
 
 export const VAULT_ERRORS = {
   noVault: "ERR_NO_VAULT",
@@ -35,6 +35,10 @@ export default class Vault {
   private vaultPassword?: string;
   private erasureTimeout = 0;
   private key = "svvaads1212#2123";
+  /** DA fork: a note isn't saved while the password changes. */
+  private readonly saving = new Mutex();
+  /** DA fork: the vault's key when the password was last seen to open it. */
+  private openedKey?: string;
 
   private get password() {
     return this.vaultPassword;
@@ -82,6 +86,7 @@ export default class Vault {
         .encrypt({ password }, this.key);
       await this.setKey(encryptedData);
       this.password = password;
+      this.openedKey = encryptedData.cipher;
     }
     return true;
   }
@@ -102,6 +107,7 @@ export default class Vault {
       throw new Error(VAULT_ERRORS.wrongPassword);
     }
     this.password = password;
+    this.openedKey = vaultKey.cipher;
     return true;
   }
 
@@ -109,49 +115,22 @@ export default class Vault {
     const vault = await this.db.vaults.default();
     if (!vault) throw new Error(VAULT_ERRORS.noVault);
 
-    if (await this.unlock(oldPassword)) {
-      const relations = await this.db.relations.from(vault, "note").get();
-      for (const { toId: noteId } of relations) {
-        const content = await this.db.content.findByNoteId(noteId);
-        if (!content || !content.locked) {
-          await this.db.relations.unlink(vault, { id: noteId, type: "note" });
-          continue;
-        }
-
-        try {
-          const decryptedContent = await this.decryptContent(
-            content,
-            oldPassword
-          );
-
-          await this.encryptContent(
-            decryptedContent,
-            noteId,
-            newPassword,
-            `${Date.now()}`
-          );
-          await new ReceivedHistory(this.db).changeVaultPassword(
-            noteId,
-            oldPassword,
-            newPassword
-          );
-        } catch (e) {
-          logger.error(e, `Could not decrypt content of note ${noteId}`);
-          throw new Error(
-            `Could not decrypt content of note ${noteId}. Error: ${
-              (e as Error).message
-            }`
-          );
-        }
-      }
-
-      await this.db.vaults.add({
-        id: vault.id,
-        key: await this.db
-          .storage()
-          .encrypt({ password: newPassword }, this.key)
-      });
-    }
+    if (await this.unlock(oldPassword))
+      await changeVaultPassword(
+        this.db,
+        vault.id,
+        this.key,
+        oldPassword,
+        newPassword,
+        (key, transaction) =>
+          this.saving.runExclusive(async () => {
+            if (!(await transaction())) return false;
+            // what is saved from now on is saved with the new one
+            this.openedKey = key.cipher;
+            if (this.password) this.password = newPassword;
+            return true;
+          })
+      );
   }
 
   async clear(password: string) {
@@ -198,7 +177,9 @@ export default class Vault {
    * Locks (add to vault) a note
    */
   async add(noteId: string) {
-    await this.lockNote({ id: noteId }, await this.getVaultPassword());
+    await this.saving.runExclusive(async () =>
+      this.lockNote({ id: noteId }, await this.getVaultPassword())
+    );
     await this.db.noteHistory.clearSessions(noteId);
   }
 
@@ -247,7 +228,9 @@ export default class Vault {
     if (!note) return;
     // roll over erase timer
     this.startEraser();
-    return await this.lockNote(note, await this.getVaultPassword());
+    return await this.saving.runExclusive(async () =>
+      this.lockNote(note, await this.getVaultPassword())
+    );
   }
 
   async exists(vaultKey?: Cipher<"base64">) {
@@ -258,12 +241,23 @@ export default class Vault {
   // Private & internal methods
 
   private async getVaultPassword() {
-    if (!(await this.exists())) {
+    const vaultKey = await this.getKey();
+    if (!vaultKey || !(await this.exists(vaultKey))) {
       throw new Error(VAULT_ERRORS.noVault);
     }
 
     if (!this.password || !this.password.length) {
       throw new Error(VAULT_ERRORS.vaultLocked);
+    }
+
+    // DA fork: the password may have been changed on another device since
+    if (vaultKey.cipher !== this.openedKey) {
+      try {
+        await this.unlock(this.password);
+      } catch {
+        await this.lock();
+        throw new Error(VAULT_ERRORS.vaultLocked);
+      }
     }
 
     return this.password;
