@@ -26,6 +26,7 @@ import { logger } from "../logger.js";
 import { sql } from "@streetwriters/kysely";
 import { ICollection } from "./collection.js";
 import { SessionContent } from "./session-content.js";
+import { HISTORY_DELETED } from "../da/history-events.js";
 
 const CLEANUP_INTERVAL = 60 * 60 * 1000;
 
@@ -169,6 +170,7 @@ export class NoteHistory implements ICollection {
     const session = await this.collection.get(sessionId);
     if (!session || isDeleted(session)) return;
     await this._remove(session);
+    this.db.eventManager.publish(HISTORY_DELETED, { sessionId });
   }
 
   async clearSessions(...noteIds: string[]) {
@@ -193,6 +195,7 @@ export class NoteHistory implements ICollection {
         )
         .execute();
     });
+    this.db.eventManager.publish(HISTORY_DELETED, { noteIds });
   }
 
   private async _remove(session: { id: string; sessionContentId: string }) {

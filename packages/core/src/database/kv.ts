@@ -37,6 +37,8 @@ interface KV {
    * Revision of the user when the current master key was set.
    */
   masterKeyRevision: number;
+  /** DA fork: what history sync has written and read (da/history-sync) */
+  daHistorySync: unknown;
 }
 
 export const KEYS: (keyof KV)[] = [
