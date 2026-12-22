@@ -39,6 +39,8 @@ interface KV {
   masterKeyRevision: number;
   /** DA fork: what history sync has written and read (da/history-sync) */
   daHistorySync: unknown;
+  /** Payload changes keep the original version's edit date and identity. */
+  daHistoryRevisions: Record<string, { revision: number; local: boolean }>;
   /** DA fork: what AI tools may use (da/access-rules), and what they did */
   daAIAccess: unknown;
   daAIAccessLog: unknown;

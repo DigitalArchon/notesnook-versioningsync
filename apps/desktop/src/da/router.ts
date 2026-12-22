@@ -24,7 +24,7 @@ import { readFile } from "fs/promises";
 import { hostname } from "os";
 import { z } from "zod";
 import { JSONStorage } from "../utils/json-storage";
-import { folderCall } from "./folder";
+import { cancelFolderCalls, folderCall } from "./folder";
 import { mcpRouter } from "./mcp";
 import { peers, torRouter } from "./tor";
 
@@ -42,14 +42,17 @@ const through = z.enum(["folder", "tor"]);
  * The folder is chosen in a dialog and kept here: the window can only name
  * packs in it, never a path.
  */
-const folder = (way: z.infer<typeof through>) => {
+const folder = (way: z.infer<typeof through>, expected: string) => {
   if (way === "tor") return peers().folder;
   const chosen = JSONStorage.get(FOLDER, "") as string;
   if (!chosen) throw new Error("No folder is chosen.");
+  if (chosen !== expected) throw new Error("The history folder changed.");
   return chosen;
 };
 const pack = z.object({
   through,
+  expectedFolder: z.string(),
+  run: z.string(),
   account: z.string(),
   device: z.string(),
   name: z.string()
@@ -79,31 +82,44 @@ export const daRouter = t.router({
     if (filePaths[0]) JSONStorage.set(FOLDER, filePaths[0]);
     return JSONStorage.get(FOLDER, "") as string;
   }),
+  stopHistory: t.procedure
+    .input(z.string())
+    .mutation(({ input }) => cancelFolderCalls(input)),
   listPacks: t.procedure
-    .input(z.object({ through, account: z.string() }))
+    .input(
+      pack.pick({
+        through: true,
+        expectedFolder: true,
+        run: true,
+        account: true
+      })
+    )
     .query(({ input }) =>
       folderCall<{ device: string; name: string }[]>("list", {
         ...input,
-        folder: folder(input.through)
+        folder: folder(input.through, input.expectedFolder)
       })
     ),
-  readPack: t.procedure
-    .input(pack)
-    .query(({ input }) =>
-      folderCall<string>("read", { ...input, folder: folder(input.through) })
-    ),
+  readPack: t.procedure.input(pack).query(({ input }) =>
+    folderCall<string>("read", {
+      ...input,
+      folder: folder(input.through, input.expectedFolder)
+    })
+  ),
   writePack: t.procedure
     .input(pack.extend({ data: z.string() }))
     .mutation(async ({ input }) => {
       await folderCall<void>("write", {
         ...input,
-        folder: folder(input.through)
+        folder: folder(input.through, input.expectedFolder)
       });
       if (input.through === "tor") peers().changed();
     }),
-  removePack: t.procedure
-    .input(pack)
-    .mutation(({ input }) =>
-      folderCall<void>("remove", { ...input, folder: folder(input.through) })
-    )
+  removePack: t.procedure.input(pack).mutation(async ({ input }) => {
+    await folderCall<void>("remove", {
+      ...input,
+      folder: folder(input.through, input.expectedFolder)
+    });
+    if (input.through === "tor") peers().changed();
+  })
 });

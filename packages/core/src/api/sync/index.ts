@@ -250,9 +250,11 @@ export class Sync {
         );
         await this.connection?.invoke("RequestFetchV3", deviceId);
       } else throw error;
+    } finally {
+      // Only committed batches are pending. Close their history even when
+      // the connection drops before the next batch arrives.
+      await this.receivedHistory.finish();
     }
-
-    await this.receivedHistory.finish();
 
     if (this.conflictedNoteIds.length > 0) {
       await this.db
@@ -452,7 +454,6 @@ export class Sync {
     const items = await this.db.transaction(async (tx) => {
       const collection = tx[collectionType].collection;
       const localItems = await collection.records(chunk.items.map((i) => i.id));
-      this.receivedHistory.collect(itemType, deserialized, localItems);
       let items: (MaybeDeletedItem<Item> | undefined)[] = [];
       if (itemType === "content") {
         items = deserialized.map((item) =>
@@ -473,7 +474,18 @@ export class Sync {
                 this.merger.mergeItem(item, localItems[item.id])
               );
       }
-      await collection.put(items as any);
+      const written = await collection.put(items as any);
+      if (itemType === "note" || itemType === "content") {
+        const accepted = new Set(written.map((item) => item.id));
+        tx.afterCommit(() =>
+          this.receivedHistory.collect(
+            itemType,
+            deserialized.filter((item) => accepted.has(item.id)),
+            localItems,
+            items
+          )
+        );
+      }
       return items;
     });
     await this.receivedHistory.save();

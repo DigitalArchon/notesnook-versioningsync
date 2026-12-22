@@ -37,19 +37,22 @@ async function receive(
   const decrypt = vi
     .spyOn(db.storage(), "decryptMulti")
     .mockResolvedValueOnce(items.map((item) => JSON.stringify(item)));
-  await db.syncer.sync.processChunk(
-    {
-      type,
-      count: items.length,
-      items: items.map((item) => ({
-        id: item.id,
-        v: CURRENT_DATABASE_VERSION
-      })) as any
-    },
-    [{ version: KEY_VERSION.LEGACY, key: {} as any }],
-    { type: "full" }
-  );
-  decrypt.mockRestore();
+  try {
+    await db.syncer.sync.processChunk(
+      {
+        type,
+        count: items.length,
+        items: items.map((item) => ({
+          id: item.id,
+          v: CURRENT_DATABASE_VERSION
+        })) as any
+      },
+      [{ version: KEY_VERSION.LEGACY, key: {} as any }],
+      { type: "full" }
+    );
+  } finally {
+    decrypt.mockRestore();
+  }
 }
 const endFetch = (db: Database) =>
   (db.syncer.sync as any).receivedHistory.finish();
@@ -200,7 +203,10 @@ test("a new title is put with its version, whichever arrives first", async () =>
     await receive(db, "content", newContent);
     if (order === "content first") await receive(db, "note", newNote);
     await endFetch(db);
-    expect((await versions(db, id)).at(-1)?.title).toBe("Trip north");
+    expect((await versions(db, id)).map((v) => v.title)).toEqual([
+      "Trip",
+      "Trip north"
+    ]);
     expect((await db.notes.note(id))?.title).toBe("Trip north");
   }
 });
@@ -328,4 +334,67 @@ test("the plan's limit counts received versions", async () => {
   expect((await versions(db, id)).map((v) => v.data)).toEqual(
     [4, 5, 6].map((i) => p(`edit ${i}`))
   );
+});
+
+test("a rejected tombstone cannot clear history", async () => {
+  const db = await setup();
+  const { id, content, note } = await syncedNote(db);
+  await receive(db, "content", edit(content, "second"));
+  await receive(db, "note", {
+    id,
+    deleted: true,
+    dateModified: note.dateModified - 1
+  });
+  await endFetch(db);
+  expect(await db.notes.note(id)).toBeDefined();
+  expect(await versions(db, id)).toHaveLength(2);
+});
+
+test("a late lock keeps already imported locked edits and publishes no deletion", async () => {
+  const db = await setup();
+  const { id, content } = await syncedNote(db);
+  await receive(db, "content", edit(content, "second"));
+  const newer = await db
+    .storage()
+    .encrypt({ password: "vault" }, JSON.stringify(p("later")));
+  await db.noteHistory.add("later", {
+    noteId: id,
+    type: "tiptap",
+    locked: true,
+    data: newer
+  });
+  const deleted = vi.fn();
+  db.eventManager.subscribe("da:historyDeleted", deleted);
+  await receive(db, "content", {
+    ...edit(content, "", 2 * HOUR),
+    locked: true,
+    data: await db
+      .storage()
+      .encrypt({ password: "vault" }, JSON.stringify(p("locked")))
+  });
+  await endFetch(db);
+  expect((await versions(db, id)).map((v) => v.data)).toEqual([newer]);
+  expect(deleted).not.toHaveBeenCalled();
+});
+
+test("a rolled-back batch leaves no versions for the next fetch", async () => {
+  const db = await setup();
+  const { id, content } = await syncedNote(db);
+  const transaction = db.transaction;
+  const fail = vi.spyOn(db, "transaction").mockImplementationOnce((executor) =>
+    transaction(async (tx) => {
+      await executor(tx);
+      throw new Error("rollback");
+    })
+  );
+  await expect(
+    receive(db, "content", edit(content, "discarded"))
+  ).rejects.toThrow("rollback");
+  fail.mockRestore();
+  await receive(db, "content", edit(content, "kept", 2 * HOUR));
+  await endFetch(db);
+  expect((await versions(db, id)).map((v) => v.data)).toEqual([
+    p("one"),
+    p("kept")
+  ]);
 });

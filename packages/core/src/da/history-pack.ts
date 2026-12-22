@@ -42,6 +42,8 @@ export type PackedVersion = {
   id: string;
   noteId: string;
   dateCreated: number;
+  /** Changes to a locked version without editing its text. Absent in older packs. */
+  revision?: number;
   dateModified: number;
   locked: boolean;
   title: string;
@@ -59,6 +61,8 @@ export type Pack = {
   markers: Marker[];
   /** AI access rules, when they sync too. */
   access?: unknown[];
+  /** Previously shared notes now kept only on this computer. */
+  withdrawn?: string[];
 };
 
 export class IncompletePackError extends Error {}

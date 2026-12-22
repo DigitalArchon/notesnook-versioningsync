@@ -330,9 +330,10 @@ test("a note being typed in, or changed while the user was asked, isn't overwrit
 
 test("access taken away while the user was asked counts", async () => {
   const id = await add("Trip");
-  const p = profile("write", {}, true);
+  let p = profile("write", {}, true);
+  hooks.currentProfile = () => p;
   hooks.approve.mockImplementation(async () => {
-    p.rules[`note:${id}`] = "none";
+    p = profile("none", {}, true);
     return true;
   });
   expect(
@@ -445,4 +446,73 @@ test("nothing in Markdown can run or load anything", () => {
     expect(attributes.replace(/ (href|target|rel|class)="[^"]*"/g, "")).toBe(
       ""
     );
+});
+
+test("creation checks the current tool after approval", async () => {
+  const p = profile("write", {}, true);
+  let current: AccessProfile | undefined = p;
+  hooks.currentProfile = () => current;
+  hooks.approve.mockImplementation(async () => {
+    current = undefined;
+    return true;
+  });
+  const result = await tools(p).call("create_note", {
+    title: "Trip",
+    markdown: "x"
+  });
+  expect(result.isError).toBe(true);
+  expect(await db.notes.all.count()).toBe(0);
+});
+
+test("a rename during approval survives", async () => {
+  const id = await add("Trip");
+  hooks.approve.mockImplementation(async () => {
+    await db.notes.add({ id, title: "Renamed" });
+    return true;
+  });
+  const result = await tools(profile("write", {}, true)).call(
+    "append_to_note",
+    { id, markdown: "x" }
+  );
+  expect(result.isError).toBe(true);
+  expect((await db.notes.note(id))?.title).toBe("Renamed");
+});
+
+test("two simultaneous requests cannot lose an acknowledged append", async () => {
+  const id = await add("Trip");
+  const parts = ["alpha", "bravo"];
+  const results = await Promise.all(
+    parts.map((markdown) =>
+      tools(profile("write")).call("append_to_note", { id, markdown })
+    )
+  );
+  expect(results.some((r) => !r.isError)).toBe(true);
+  for (const [i, result] of results.entries()) {
+    if (!result.isError) expect(await body(id)).toContain(parts[i]);
+    else expect(result.text).toContain("changed meanwhile");
+  }
+  const versions = await db.noteHistory.get(id).items();
+  expect(versions.filter((v) => toolOfSession(v.id))).toHaveLength(
+    results.filter((r) => !r.isError).length
+  );
+});
+
+test("successive appends at the same clock tick have distinct tool versions", async () => {
+  const id = await add("Trip");
+  const clock = vi.spyOn(Date, "now").mockReturnValue(Date.now());
+  try {
+    for (const markdown of ["one", "two"]) {
+      const result = await tools(profile("write")).call("append_to_note", {
+        id,
+        markdown
+      });
+      expect(result.isError).toBeUndefined();
+    }
+    const rows = await db.noteHistory.get(id).items();
+    expect(
+      rows.filter((v) => toolOfSession(v.id) === "claude code")
+    ).toHaveLength(2);
+  } finally {
+    clock.mockRestore();
+  }
 });

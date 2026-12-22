@@ -172,8 +172,19 @@ const WHY: Record<number, string> = {
 };
 
 /** A connection to an onion service, through tor's SOCKS socket. */
-export async function connectTo(socks: string, address: string, port: number) {
+export async function connectTo(
+  socks: string,
+  address: string,
+  port: number,
+  signal?: AbortSignal
+) {
+  if (signal?.aborted) throw new Error("Cancelled.");
   const socket = connect(socks);
+  if (signal) {
+    const abort = () => socket.destroy();
+    signal.addEventListener("abort", abort, { once: true });
+    socket.once("close", () => signal.removeEventListener("abort", abort));
+  }
   const wire = new Wire(socket);
   const soon = () => Date.now() + 10_000;
   try {

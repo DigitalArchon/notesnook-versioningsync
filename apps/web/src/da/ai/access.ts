@@ -217,7 +217,7 @@ export const sharedAccessRecords = {
       records,
       useDAFeatures.getState().widenWithoutAsking
     );
-    if (JSON.stringify(merged) !== JSON.stringify(access)) save(merged);
+    if (JSON.stringify(merged) !== JSON.stringify(access)) return save(merged);
   }
 };
 

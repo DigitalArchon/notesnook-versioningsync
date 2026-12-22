@@ -109,6 +109,7 @@ export const EnterCodeDialog = DialogManager.register(function EnterCodeDialog({
   }, []);
 
   const cancel = () => {
+    isShown.current = false;
     if (isBusy) void desktop?.da.tor.cancelUse.mutate();
     onClose(false);
   };
@@ -130,6 +131,7 @@ export const EnterCodeDialog = DialogManager.register(function EnterCodeDialog({
           setError("");
           try {
             const name = await desktop?.da.tor.useCode.mutate({ code });
+            if (!isShown.current) return;
             showToast("success", `${name} was added.`);
             if (isShown.current) onClose(true);
           } catch (e) {

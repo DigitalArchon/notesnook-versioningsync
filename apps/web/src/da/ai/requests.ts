@@ -61,9 +61,14 @@ export function answerAITools() {
 
 async function answer({ tool, kind, name, args }: Request) {
   if (isLocked()) throw new Error(LOCKED);
-  const profile = useAIAccess
-    .getState()
-    .profiles.find((profile) => profile.id === tool.profile);
+  const currentProfile = () => {
+    const { isOn, tools, profiles } = useAIAccess.getState();
+    const current = tools.find((candidate) => candidate.id === tool.id);
+    if (!isOn || isLocked() || !current || current.profile !== tool.profile)
+      return;
+    return profiles.find((profile) => profile.id === current.profile);
+  };
+  const profile = currentProfile();
   if (!profile)
     throw new Error(
       "This tool has no access profile. Choose one in Notesnook's settings, DA Config."
@@ -73,6 +78,7 @@ async function answer({ tool, kind, name, args }: Request) {
     void logAccess({ tool: tool.name, action, notes });
 
   const tools = new NoteTools(db, profile, tool.name, {
+    currentProfile,
     approve: async (change) => {
       const isAllowed = (await ask(tool, change, until)) && !isLocked();
       if (!isAllowed)

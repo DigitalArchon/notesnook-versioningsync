@@ -28,6 +28,7 @@ import { create } from "zustand";
 import { db } from "../common/db";
 import { desktop } from "../common/desktop-bridge";
 import Config from "../utils/config";
+import { useStore as useAppStore } from "../stores/app-store";
 import { logger } from "../utils/logger";
 import { sharedAccessRecords, useAIAccess } from "./ai/access";
 import { useDAFeatures } from "./features";
@@ -70,11 +71,27 @@ export const useHistorySync = create<HistorySyncStatus>(() => ({
 const { getState, setState } = useHistorySync;
 
 let sync: HistorySync | undefined;
+let signedIn = false;
+let initialized = false;
 let timer: ReturnType<typeof setTimeout> | undefined;
 
 /** Called once the database is ready: follows the switch from then on. */
 export async function initHistorySync() {
-  if (!IS_DESKTOP_APP || !desktop) return;
+  if (!IS_DESKTOP_APP || !desktop || initialized) return;
+  initialized = true;
+  signedIn = !!(await db.user.getUser());
+  db.eventManager.subscribe(EVENTS.userLoggedOut, () => {
+    signedIn = false;
+    restart();
+  });
+  db.eventManager.subscribe(EVENTS.userLoggedIn, () => {
+    signedIn = true;
+    restart();
+  });
+  useAppStore.subscribe(
+    (s) => s.isSyncEnabled,
+    () => restart()
+  );
   setState({
     folder: await desktop.da.historyFolder.query(),
     computer: await thisComputer()
@@ -93,30 +110,52 @@ export async function initHistorySync() {
   db.eventManager.subscribe(
     EVENTS.databaseUpdated,
     (event: DatabaseUpdatedEvent) => {
-      if (event.collection === "notehistory") schedule(AFTER_A_CHANGE);
+      if (event.collection === "notehistory" || event.collection === "notes")
+        schedule(AFTER_A_CHANGE);
     }
   );
   restart();
 }
 
+const deviceSyncEnabled = () =>
+  useAppStore.getState().isSyncEnabled && Config.get("syncEnabled", true);
+
 function restart() {
   clearTimeout(timer);
   timer = undefined;
+  runAt = Infinity;
+  runAgain = false;
   sync?.stop();
   sync = undefined;
-  setState({ error: undefined, result: undefined });
+  setState({
+    isRunning: false,
+    lastRun: undefined,
+    names: {},
+    error: undefined,
+    result: undefined
+  });
 
   const { computer, folder, through } = getState();
-  const isOn = useDAFeatures.getState().syncHistory && !!computer;
+  const isOn =
+    signedIn &&
+    deviceSyncEnabled() &&
+    useDAFeatures.getState().syncHistory &&
+    !!computer;
   followTor(isOn && through === "tor" ? computer : undefined, syncHistoryNow);
   if (!isOn || (through === "folder" && !folder)) return;
   sync = new HistorySync(
     db,
-    transport(through, computer.id),
+    transport(through, computer.id, folder),
     computer,
     useDAFeatures.getState().syncAIAccess ? sharedAccessRecords : undefined
   );
-  sync.deviceNames().then((names) => setState({ names }));
+  const current = sync;
+  current
+    .deviceNames()
+    .then((names) => {
+      if (sync === current) setState({ names });
+    })
+    .catch((error) => logger.error(error));
   schedule(AFTER_START);
 }
 
@@ -140,20 +179,25 @@ export async function syncHistoryNow() {
   try {
     const result = await current.run();
     if (current !== sync) return;
+    const names = await current.deviceNames();
+    if (current !== sync) return;
     setState({
       result,
       error: result ? undefined : "Sign in to sync version history.",
       lastRun: Date.now(),
-      arrivals: getState().arrivals + (result?.received ? 1 : 0),
-      names: await current.deviceNames()
+      arrivals:
+        getState().arrivals + (result?.received || result?.removed ? 1 : 0),
+      names
     });
   } catch (e) {
     logger.error(e as Error, "Couldn't sync version history");
     if (current === sync) setState({ error: (e as Error).message });
   } finally {
-    setState({ isRunning: false });
-    schedule(runAgain ? 1000 : EVERY);
-    runAgain = false;
+    if (current === sync) {
+      setState({ isRunning: false });
+      schedule(runAgain ? 1000 : EVERY);
+      runAgain = false;
+    }
   }
 }
 
@@ -199,25 +243,43 @@ async function thisComputer(): Promise<Computer> {
   return computer;
 }
 
-const transport = (through: Through, device: string): HistoryTransport => ({
-  list: (account) => desktop!.da.listPacks.query({ through, account }),
-  read: async (account, device, name) =>
-    fromBase64(
-      await desktop!.da.readPack.query({ through, account, device, name })
-    ),
-  write: async (account, name, bytes) => {
-    await desktop!.da.writePack.mutate({
-      through,
-      account,
-      device,
-      name,
-      data: toBase64(bytes)
-    });
-  },
-  remove: async (account, name) => {
-    await desktop!.da.removePack.mutate({ through, account, device, name });
-  }
-});
+function transport(
+  through: Through,
+  device: string,
+  expectedFolder: string
+): HistoryTransport {
+  const endpoint = desktop!.da;
+  const destination = { through, expectedFolder, run: crypto.randomUUID() };
+  return {
+    stop: () => {
+      void endpoint.stopHistory
+        .mutate(destination.run)
+        .catch((error) => logger.error(error));
+    },
+    list: (account) => endpoint.listPacks.query({ ...destination, account }),
+    read: async (account, device, name) =>
+      fromBase64(
+        await endpoint.readPack.query({ ...destination, account, device, name })
+      ),
+    write: async (account, name, bytes) => {
+      await endpoint.writePack.mutate({
+        ...destination,
+        account,
+        device,
+        name,
+        data: toBase64(bytes)
+      });
+    },
+    remove: async (account, name) => {
+      await endpoint.removePack.mutate({
+        ...destination,
+        account,
+        device,
+        name
+      });
+    }
+  };
+}
 
 function toBase64(bytes: Uint8Array) {
   let binary = "";
@@ -231,6 +293,8 @@ const fromBase64 = (text: string) =>
 
 /** What the settings page says of it. */
 export function describeHistorySync(status: HistorySyncStatus) {
+  if (!deviceSyncEnabled()) return "Sync is disabled on this device.";
+  if (!signedIn) return "Sign in to sync version history.";
   if (status.through === "folder" && !status.folder)
     return "Choose a folder that a sync tool keeps the same on your computers.";
   if (status.error) return status.error;

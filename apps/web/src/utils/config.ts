@@ -70,7 +70,8 @@ function logout() {
     "doubleSpacedLines",
     "appLanguage",
     "da:features",
-    "da:computer"
+    "da:computer",
+    "da:history-through"
   ];
   const vals = {} as Record<string, any>;
 

@@ -17,7 +17,7 @@ You should have received a copy of the GNU General Public License
 along with this program.  If not, see <http://www.gnu.org/licenses/>.
 */
 
-import { createHash } from "crypto";
+import { createHash, randomUUID } from "crypto";
 import {
   mkdir,
   open,
@@ -62,7 +62,9 @@ export class Packs {
       for (const computer of await names(this.at(account), COMPUTER))
         all[account][computer] =
           computer === this.own
-            ? await this.ownIndex(account)
+            ? await serialized(this.at(account, computer), () =>
+                this.ownIndex(account)
+              )
             : await this.index(account, computer);
     }
     return all;
@@ -85,25 +87,30 @@ export class Packs {
   /** Once everything lacking has come: what each computer has since removed goes. */
   async settle(theirs: Indexes) {
     for (const [account, computer, index] of each(theirs)) {
-      const known = await this.index(account, computer);
-      if (computer === this.own) {
-        // this computer was set back to an earlier state: go on after it
-        const mine = await this.ownIndex(account);
-        if (index.seq >= mine.seq && !isSame(index.packs, mine.packs))
-          await this.save(account, computer, {
-            ...mine,
-            seq: index.seq + 1
-          });
-        continue;
-      }
-      if (index.seq <= known.seq) continue;
-      const folder = this.at(account, computer);
-      const have = await names(folder, PACK);
-      if (!index.packs.every((name) => have.includes(name))) continue;
-      await this.save(account, computer, index);
-      const kept = new Set(index.packs);
-      for (const name of have)
-        if (!kept.has(name)) await rm(path.join(folder, name), { force: true });
+      await serialized(this.at(account, computer), async () => {
+        const known = await this.index(account, computer);
+        if (computer === this.own) {
+          // this computer was set back to an earlier state: go on after it
+          const mine = await this.ownIndex(account);
+          if (index.seq >= mine.seq && !isSame(index.packs, mine.packs))
+            await this.save(account, computer, {
+              ...mine,
+              seq: index.seq + 1
+            });
+          return;
+        }
+        if (index.seq <= known.seq) return;
+        const folder = this.at(account, computer);
+        const have = await names(folder, PACK);
+        if (!index.packs.every((name) => have.includes(name))) return;
+        await this.save(account, computer, index);
+        const kept = new Set(index.packs);
+        // Another exchange can already be downloading a newer index. Only
+        // retire files that belonged to the index we actually replaced.
+        for (const name of known.packs)
+          if (!kept.has(name))
+            await rm(path.join(folder, name), { force: true });
+      });
     }
   }
 
@@ -164,14 +171,41 @@ export class Packs {
   }
 }
 
-/** Written beside its place and then moved there: whole, or not at all. */
-export async function put(file: string, bytes: Buffer) {
-  await mkdir(path.dirname(file), { recursive: true, mode: 0o700 });
-  const part = path.join(path.dirname(file), `.${path.basename(file)}.part`);
-  await writeFile(part, bytes, { mode: 0o600 });
-  const handle = await open(part, "r");
-  await handle.sync().finally(() => handle.close());
-  await rename(part, file);
+/** Hold one queue per computer for index changes and per file for writes. */
+const queues = new Map<string, Promise<void>>();
+async function serialized<T>(path: string, operation: () => Promise<T>) {
+  const previous = queues.get(path) || Promise.resolve();
+  const result = previous.then(operation);
+  const tail = result.then(
+    () => undefined,
+    () => undefined
+  );
+  queues.set(path, tail);
+  try {
+    return await result;
+  } finally {
+    if (queues.get(path) === tail) queues.delete(path);
+  }
+}
+
+/** A complete file becomes visible in a single rename. */
+export function put(file: string, bytes: Buffer) {
+  return serialized(file, async () => {
+    await mkdir(path.dirname(file), { recursive: true, mode: 0o700 });
+    const part = path.join(
+      path.dirname(file),
+      `.${path.basename(file)}.${randomUUID()}.part`
+    );
+    try {
+      await writeFile(part, bytes, { mode: 0o600, flag: "wx" });
+      const handle = await open(part, "r");
+      await handle.sync().finally(() => handle.close());
+      await rename(part, file);
+    } catch (error) {
+      await rm(part, { force: true }).catch(() => undefined);
+      throw error;
+    }
+  });
 }
 
 async function names(folder: string, like: RegExp) {

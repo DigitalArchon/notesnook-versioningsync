@@ -24,6 +24,7 @@ import path from "path";
 const LIMIT = 10_000;
 
 type Waiting = {
+  run: string;
   resolve: (result: any) => void;
   reject: (error: Error) => void;
   timer: NodeJS.Timeout;
@@ -72,14 +73,24 @@ function letGo(reason: string) {
   }
 }
 
-export function folderCall<T>(operation: string, input: object): Promise<T> {
+export function cancelFolderCalls(run: string) {
+  // All history I/O for the active sync runs on this disposable worker.
+  for (const call of waiting.values()) {
+    if (call.run === run) return letGo("History sync stopped.");
+  }
+}
+
+export function folderCall<T>(
+  operation: string,
+  input: { run: string } & Record<string, unknown>
+): Promise<T> {
   return new Promise<T>((resolve, reject) => {
     const id = nextId++;
     const timer = setTimeout(
       () => letGo("The folder isn't answering. It is tried again later."),
       LIMIT
     );
-    waiting.set(id, { resolve, reject, timer });
+    waiting.set(id, { run: input.run, resolve, reject, timer });
     start().postMessage({ id, operation, input });
   });
 }

@@ -64,7 +64,11 @@ export class ReceivedHistory {
   private received: Received[] = [];
   /** The incoming versions kept in this fetch: note ID to session ID. */
   private kept = new Map<string, string>();
-  private titles = new Map<string, { title: string; dateModified: number }>();
+  private titles = new Map<
+    string,
+    { previous: string; title: string; dateModified: number }
+  >();
+  private locked = new Set<string>();
   private toClear = new Set<string>();
 
   constructor(private readonly db: Database) {}
@@ -73,27 +77,37 @@ export class ReceivedHistory {
     return !!this.db.options.daFullerHistory?.();
   }
 
-  /**
-   * Notes what a chunk of incoming items is about to change. Called while
-   * merging, before anything is written: it only looks.
-   */
+  /** Only accepted rows reach here, after the merge transaction commits. */
   collect(
     type: string,
     remoteItems: MaybeDeletedItem<Item>[],
-    localItems: Record<string, MaybeDeletedItem<Item> | undefined>
+    localItems: Record<string, MaybeDeletedItem<Item> | undefined>,
+    merged: (MaybeDeletedItem<Item> | undefined)[]
   ) {
     if (!this.enabled || (type !== "content" && type !== "note")) return;
 
+    const applied = new Map(merged.map((item) => [item?.id, item]));
     for (const remote of remoteItems) {
       const local = localItems[remote.id];
-      if (type === "note") this.collectNote(remote, local);
-      else if (
+      if (local && "localOnly" in local && local.localOnly) continue;
+      const accepted = applied.get(remote.id) === remote;
+      if (type === "note") {
+        if (accepted) this.collectNote(remote, local);
+      } else if (
+        accepted &&
+        !isDeleted(remote) &&
+        isContent(remote) &&
+        remote.locked &&
+        (!local || isDeleted(local) || !isContent(local) || !local.locked)
+      ) {
+        this.locked.add(remote.noteId);
+      } else if (
         local &&
         !isDeleted(local) &&
         !isDeleted(remote) &&
         isContent(local) &&
         isContent(remote) &&
-        !local.localOnly
+        (accepted || local.locked === remote.locked)
       )
         this.received.push({ remote: { ...remote }, local: { ...local } });
     }
@@ -104,14 +118,19 @@ export class ReceivedHistory {
     local: MaybeDeletedItem<Item> | undefined
   ) {
     if (isDeleted(remote)) {
-      // deleted for good on another device: its history goes too
-      if (local) this.toClear.add(remote.id);
+      // A sync-off notice looks exactly like a permanent deletion.
+      // Clear here only. The originating device publishes the appropriate marker.
+      this.toClear.add(remote.id);
       return;
     }
     if (!local || isDeleted(local)) return;
     const { title, dateModified } = remote as Note;
     if (title && title !== (local as Note).title && !(local as Note).localOnly)
-      this.titles.set(remote.id, { title, dateModified });
+      this.titles.set(remote.id, {
+        previous: this.titles.get(remote.id)?.previous ?? (local as Note).title,
+        title,
+        dateModified
+      });
   }
 
   /** Keeps the versions of the last chunk. Called once it has been written. */
@@ -132,16 +151,12 @@ export class ReceivedHistory {
 
   private async keep(remote: ContentItem, local: ContentItem) {
     const { noteId } = remote;
-    if (remote.locked && !local.locked) {
-      this.toClear.add(noteId);
-      return;
-    }
     if (sameData(remote.data, local.data)) return;
 
     const title = (await this.db.notes.collection.get(noteId))?.title || "";
     // what is replaced may itself have been received, and not be in history
     if (!(await isInHistory(this.db, noteId, local.data)))
-      await this.add(noteId, local, title);
+      await this.add(noteId, local, this.titles.get(noteId)?.previous ?? title);
     this.kept.set(noteId, await this.add(noteId, remote, title));
   }
 
@@ -191,14 +206,34 @@ export class ReceivedHistory {
    * goes last.
    */
   async finish() {
-    const { titles, kept, toClear } = this;
+    const { titles, kept, toClear, locked } = this;
+    this.locked = new Set();
     this.titles = new Map();
     this.kept = new Map();
     this.toClear = new Set();
-    if (!titles.size && !toClear.size) return;
+    if (!titles.size && !toClear.size && !locked.size) return;
     try {
+      // Never use the time of receipt as a new deletion cutoff. Versions
+      // created after the lock can already have arrived through a DA pack.
+      for (const id of new Set([...toClear, ...locked])) {
+        await this.db.transaction(async (tx) => {
+          const note = await tx.notes.collection.get(id);
+          if (note?.localOnly || (toClear.has(id) && note)) return;
+          const rows = await tx.noteHistory.get(id).items();
+          for (const row of rows) {
+            if (!toClear.has(id)) {
+              const content = await tx.noteHistory.sessionContent.get(
+                row.sessionContentId
+              );
+              if (content && isCipher(content.data)) continue;
+            }
+            await tx.noteHistory.collection.delete([row.id]);
+            await tx.noteHistory.sessionContent.remove(row.sessionContentId);
+          }
+        });
+      }
       for (const [noteId, { title, dateModified }] of titles) {
-        if (toClear.has(noteId)) continue;
+        if (toClear.has(noteId) || locked.has(noteId)) continue;
         const sessionId = kept.get(noteId);
         if (sessionId)
           await this.db.noteHistory.sessionContent.collection.update(
@@ -216,7 +251,6 @@ export class ReceivedHistory {
             );
         }
       }
-      if (toClear.size) await this.db.noteHistory.clearSessions(...toClear);
     } catch (e) {
       this.logger.error(e, "Couldn't finish the received history");
     }
@@ -234,26 +268,55 @@ export class ReceivedHistory {
   ) {
     if (!this.enabled) return;
     const storage = this.db.storage();
-    const { collection } = this.db.noteHistory.sessionContent;
+    const rewrites: {
+      session: HistorySession;
+      original: string;
+      data: SessionContentItem["data"];
+    }[] = [];
     for (const session of await this.db.noteHistory.get(noteId).items()) {
       const content = await this.db.noteHistory.sessionContent.get(
         session.sessionContentId
       );
       if (!content || !isCipher(content.data)) continue;
+      let text;
       try {
-        const text = await storage.decrypt(
-          { password: oldPassword },
-          content.data
+        text = await storage.decrypt({ password: oldPassword }, content.data);
+      } catch {
+        // Already using the new password, or from an older vault.
+        continue;
+      }
+      rewrites.push({
+        session,
+        original: content.data.cipher,
+        data: await storage.encrypt({ password: newPassword }, text)
+      });
+    }
+    if (!rewrites.length) return;
+    await this.db.transaction(async (tx) => {
+      const revisions = (await tx.kv().read("daHistoryRevisions")) || {};
+      for (const { session, original, data } of rewrites) {
+        const { sessionContentId, id } = session;
+        const latest = await tx.noteHistory.sessionContent.get(
+          sessionContentId
         );
-        await collection.update(
-          [session.sessionContentId],
-          { data: await storage.encrypt({ password: newPassword }, text) },
+        if (
+          !latest ||
+          !isCipher(latest.data) ||
+          latest.data.cipher !== original
+        )
+          continue;
+        await tx.noteHistory.sessionContent.collection.update(
+          [sessionContentId],
+          { data },
           { modify: false, sendEvent: false }
         );
-      } catch {
-        // made with the new password already, or with one from before the old
+        revisions[id] = {
+          revision: (revisions[id]?.revision || 0) + 1,
+          local: true
+        };
       }
-    }
+      await tx.kv().write("daHistoryRevisions", revisions);
+    });
   }
 }
 

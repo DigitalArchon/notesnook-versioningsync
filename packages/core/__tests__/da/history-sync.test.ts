@@ -25,6 +25,7 @@ import {
   derivePackKey,
   openPack
 } from "../../src/da/history-pack.js";
+import { CURRENT_DATABASE_VERSION } from "../../src/common.js";
 import { KEY_VERSION } from "../../src/api/sync/types.js";
 import type Database from "../../src/api/index.js";
 
@@ -498,4 +499,298 @@ test("access rules go along, both ways, and settle", async () => {
   // a computer that doesn't share them neither reads nor loses them
   await b.sync.run();
   expect(has.a).toHaveLength(2);
+});
+
+test("sync off withdraws a note even from mixed packs and keeps local history", async () => {
+  const folder = new Folder();
+  const a = await computer(folder, "computera");
+  const b = await computer(folder, "computerb");
+  await write(a, NOTE, "1", "shared");
+  for (let i = 0; i < 3; i++) await write(a, OTHER, String(i), "other");
+  await runAll(a, b);
+  await a.db.notes.add({ id: NOTE, localOnly: true });
+  await write(a, NOTE, "2", "local edit");
+  await runAll(a, b);
+  expect(await texts(a, NOTE)).toEqual(["shared", "local edit"]);
+  expect(await texts(b, NOTE)).toEqual([]);
+  expect(await texts(b, OTHER)).toHaveLength(3);
+  const late = await computer(folder, "computerlate");
+  await late.sync.run();
+  expect(await texts(late, NOTE)).toEqual([]);
+  await b.db.noteHistory.clearSessions(NOTE);
+  await runAll(b, a);
+  expect(await texts(a, NOTE)).toEqual(["shared", "local edit"]);
+});
+
+test("a withdrawal preserves the other computer's own offline edits", async () => {
+  const folder = new Folder();
+  const a = await computer(folder, "computera");
+  const b = await computer(folder, "computerb");
+  await write(a, NOTE, "1", "shared");
+  await runAll(a, b);
+  await write(b, NOTE, "2", "own offline edit");
+  await a.db.notes.add({ id: NOTE, localOnly: true });
+  await runAll(a, b);
+  expect(await texts(b, NOTE)).toEqual(["own offline edit"]);
+  expect(await texts(a, NOTE)).toEqual(["shared"]);
+  await a.db.notes.add({ id: NOTE, localOnly: false });
+  await runAll(a, b);
+  expect(await texts(b, NOTE)).toEqual(["shared", "own offline edit"]);
+  expect(await texts(a, NOTE)).toEqual(["shared", "own offline edit"]);
+});
+
+test("local only notes neither publish nor import versions", async () => {
+  const folder = new Folder();
+  const a = await computer(folder, "computera");
+  const b = await computer(folder, "computerb");
+  await a.db.notes.add({ id: NOTE, title: "Mine", localOnly: true });
+  await write(a, NOTE, "1", "private");
+  await a.sync.run();
+  expect(folder.files.size).toBe(0);
+  await write(b, NOTE, "2", "theirs");
+  await runAll(b, a);
+  expect(await texts(a, NOTE)).toEqual(["private"]);
+});
+
+test("a stopped run cannot save or publish after a late listing", async () => {
+  const folder = new Folder();
+  const a = await computer(folder, "computera");
+  await write(a, NOTE, "1", "one");
+  const transport = folder.for(a.id);
+  transport.list = async () => {
+    sync.stop();
+    return [];
+  };
+  const sync = new HistorySync(a.db, transport, { id: a.id, name: "a" });
+  expect(await sync.run()).toBeUndefined();
+  expect(folder.files.size).toBe(0);
+  expect(await a.db.kv().read("daHistorySync")).toBeUndefined();
+});
+
+test("missing own packs are republished with rules and deletion records", async () => {
+  const first = new Folder();
+  const a = await computer(first, "computera");
+  const device = { id: a.id, name: "a" };
+  const rules = { all: () => [{ clock: 1 }], merge: vi.fn() };
+  await write(a, NOTE, "1", "one");
+  await write(a, OTHER, "2", "two");
+  await a.sync.run();
+  await a.db.noteHistory.clearSessions(OTHER);
+  await a.sync.run();
+  await new HistorySync(a.db, first.for(a.id), device, rules).run();
+  for (const folder of [new Folder(), new Folder()]) {
+    const next = new HistorySync(a.db, folder.for(a.id), device, rules);
+    expect(await next.run()).toMatchObject({ sent: 1 });
+    const b = await computer(folder, "computerb");
+    expect(await b.sync.run()).toMatchObject({ received: 1 });
+    expect(await texts(b, NOTE)).toEqual(["one"]);
+    expect(((await b.db.kv().read("daHistorySync")) as any).markers).toEqual([
+      expect.objectContaining({ noteId: OTHER })
+    ]);
+    const merge = vi.fn();
+    const enabled = new HistorySync(
+      b.db,
+      folder.for(b.id),
+      { id: b.id, name: "b" },
+      { all: () => [], merge }
+    );
+    await enabled.run();
+    await enabled.run();
+    expect(merge).toHaveBeenCalledWith([{ clock: 1 }]);
+    expect(merge).toHaveBeenCalledTimes(1);
+  }
+});
+
+test("deletion-only sync reports the removed rows", async () => {
+  const folder = new Folder();
+  const a = await computer(folder, "computera");
+  const b = await computer(folder, "computerb");
+  await write(a, NOTE, "1", "one");
+  await runAll(a, b);
+  await a.db.noteHistory.clearSessions(NOTE);
+  await a.sync.run();
+  expect(await b.sync.run()).toMatchObject({ received: 0, removed: 1 });
+  expect(await b.sync.run()).toMatchObject({ removed: 0 });
+});
+
+test("vault history rewrites reach original authors and other peers without changing dates", async () => {
+  const folder = new Folder();
+  const a = await computer(folder, "computera");
+  const b = await computer(folder, "computerb");
+  const c = await computer(folder, "computerc");
+  for (const x of [a, b]) {
+    x.db.options.daFullerHistory = () => true;
+    await x.db.notes.add({
+      id: NOTE,
+      title: "Trip",
+      content: { type: "tiptap", data: p("first") }
+    });
+    await x.db.vault.create("old");
+    await x.db.vault.add(NOTE);
+    await x.sync.run();
+  }
+  await runAll(a, b);
+  for (const x of [a, b])
+    await x.db.vault.save({
+      id: NOTE,
+      sessionId: x.id,
+      content: { type: "tiptap", data: p(x.id) }
+    });
+  await runAll(a, b, c);
+  const dates = async (x: Computer) =>
+    (await x.db.noteHistory.get(NOTE).items())
+      .map((s) => s.dateModified)
+      .sort();
+  const before = await dates(a);
+  expect(before).toHaveLength(2);
+  await a.db.vault.changePassword("old", "new");
+  await runAll(a, b, c);
+  for (const x of [a, b, c]) {
+    const sessions = (await x.db.noteHistory.get(NOTE).items()).filter((s) =>
+      before.includes(s.dateModified)
+    );
+    expect(sessions).toHaveLength(2);
+    for (const s of sessions) {
+      const content = await x.db.noteHistory.content(s.id);
+      const opened = await x.db.vault.decryptContent(content as any, "new");
+      expect([p(a.id), p(b.id)]).toContain(opened.data);
+      if (x !== c) {
+        await x.db.noteHistory.restore(s.id);
+        // The editor assigns IDs to paragraphs as it opens a restored note.
+        const restored = await x.db.vault.open(NOTE, "new");
+        expect(
+          restored?.content?.data.replace(/ data-block-id="[^"]*"/g, "")
+        ).toEqual(opened.data);
+      }
+    }
+  }
+});
+
+test("account replacement while listing does not publish to the old destination", async () => {
+  const folder = new Folder();
+  const a = await computer(folder, "computera");
+  await write(a, NOTE, "1", "one");
+  const transport = folder.for(a.id);
+  transport.list = async () => {
+    vi.spyOn(a.db.user, "getUser").mockResolvedValue({
+      ...USER,
+      id: "other-user"
+    } as any);
+    return [];
+  };
+  const sync = new HistorySync(a.db, transport, { id: a.id, name: "a" });
+  expect(await sync.run()).toBeUndefined();
+  expect(folder.files.size).toBe(0);
+});
+
+test("ordinary sync-off tombstones do not rebound as DA history deletions", async () => {
+  const folder = new Folder();
+  const a = await computer(folder, "computera");
+  const b = await computer(folder, "computerb");
+  b.db.options.daFullerHistory = () => true;
+  await write(a, NOTE, "1", "shared");
+  await b.db.notes.add({
+    id: NOTE,
+    title: "Trip",
+    content: { type: "tiptap", data: p("shared") }
+  });
+  await runAll(a, b);
+  await a.db.notes.add({ id: NOTE, localOnly: true });
+  await write(a, NOTE, "2", "local");
+  const tombstone = {
+    id: NOTE,
+    deleted: true,
+    dateModified: Date.now() + 1000
+  };
+  const decrypt = vi
+    .spyOn(b.db.storage(), "decryptMulti")
+    .mockResolvedValueOnce([JSON.stringify(tombstone)]);
+  await b.db.syncer.sync.processChunk(
+    {
+      type: "note",
+      count: 1,
+      items: [{ id: NOTE, v: CURRENT_DATABASE_VERSION }] as any
+    },
+    [{ version: KEY_VERSION.LEGACY, key: {} as any }],
+    { type: "full" }
+  );
+  decrypt.mockRestore();
+  await (b.db.syncer.sync as any).receivedHistory.finish();
+  expect(await b.db.notes.note(NOTE)).toBeUndefined();
+  await runAll(b, a);
+  expect(await texts(b, NOTE)).toEqual([]);
+  expect(await texts(a, NOTE)).toEqual(["shared", "local"]);
+  expect(((await b.db.kv().read("daHistorySync")) as any).markers).toEqual([]);
+});
+
+test("stopping after a peer read ignores its versions", async () => {
+  const folder = new Folder();
+  const a = await computer(folder, "computera");
+  const b = await computer(folder, "computerb");
+  await write(a, NOTE, "1", "other");
+  await a.sync.run();
+  const transport = folder.for(b.id);
+  const read = transport.read;
+  transport.stop = vi.fn();
+  transport.read = async (...args) => {
+    const bytes = await read(...args);
+    sync.stop();
+    return bytes;
+  };
+  const sync = new HistorySync(b.db, transport, { id: b.id, name: "b" });
+  expect(await sync.run()).toBeUndefined();
+  expect(transport.stop).toHaveBeenCalledOnce();
+  expect(await texts(b, NOTE)).toEqual([]);
+});
+
+test("ordinary sync reporting a late lock preserves the newer DA vault version", async () => {
+  const folder = new Folder();
+  const a = await computer(folder, "computera");
+  const b = await computer(folder, "computerb");
+  b.db.options.daFullerHistory = () => true;
+  await write(a, NOTE, "1", "public");
+  await b.db.notes.add({
+    id: NOTE,
+    title: "Trip",
+    content: { type: "tiptap", data: p("public") }
+  });
+  await b.db.sql().updateTable("content").set({ synced: true }).execute();
+  const old = (await b.db.content.findByNoteId(NOTE))!;
+  await runAll(a, b);
+  await a.db.vault.create("vault");
+  await a.db.vault.add(NOTE);
+  const locked = (await a.db.content.findByNoteId(NOTE))!;
+  await a.db.vault.save({
+    id: NOTE,
+    sessionId: "after",
+    content: { type: "tiptap", data: p("private") }
+  });
+  await runAll(a, b);
+  const change = {
+    ...locked,
+    id: old.id,
+    dateModified: old.dateModified + 3600000,
+    dateEdited: old.dateEdited + 3600000
+  };
+  const decrypt = vi
+    .spyOn(b.db.storage(), "decryptMulti")
+    .mockResolvedValueOnce([JSON.stringify(change)]);
+  await b.db.syncer.sync.processChunk(
+    {
+      type: "content",
+      count: 1,
+      items: [{ id: old.id, v: CURRENT_DATABASE_VERSION }] as any
+    },
+    [{ version: KEY_VERSION.LEGACY, key: {} as any }],
+    { type: "full" }
+  );
+  decrypt.mockRestore();
+  await (b.db.syncer.sync as any).receivedHistory.finish();
+  expect((await b.db.content.findByNoteId(NOTE))?.locked).toBe(true);
+  await runAll(b, a);
+  for (const x of [a, b]) {
+    const rows = await x.db.noteHistory.get(NOTE).items();
+    expect(rows).toHaveLength(1);
+    expect(rows[0].locked).toBe(true);
+  }
 });

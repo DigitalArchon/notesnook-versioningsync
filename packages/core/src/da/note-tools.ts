@@ -19,6 +19,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 import type Database from "../api/index.js";
 import { EVENTS } from "../common.js";
+import { getId } from "../utils/id.js";
 import { Note } from "../types.js";
 import { AccessLevel, AccessProfile, NoteAccess } from "./access.js";
 import { markdownToHtml } from "./markdown.js";
@@ -39,6 +40,8 @@ export type ProposedChange = {
 };
 
 export type NoteToolsHooks = {
+  /** The current tool binding. Missing if the tool was disabled or removed. */
+  currentProfile?(): AccessProfile | undefined;
   /** Asked for each change when the profile says so: false, or no answer, is no. */
   approve(change: ProposedChange): Promise<boolean>;
   /** Whether the user is typing in the note just now. */
@@ -399,12 +402,35 @@ export class NoteTools {
       before: "",
       after: body
     });
-    const noteId = await this.db.notes.add({
-      title: title.slice(0, 500),
-      sessionId: this.sessionId(),
-      content: { type: "tiptap", data: markdownToHtml(body) || "<p></p>" }
+    const html = markdownToHtml(body) || "<p></p>";
+    const noteId = await this.db.transaction(async (tx) => {
+      const current = this.currentProfile();
+      let permission = current.everything;
+      if (notebook) {
+        const target = await tx.notebooks.collection.get(notebook.id);
+        if (
+          !target ||
+          target.type !== "notebook" ||
+          target.title !== notebook.title
+        )
+          throw new Refusal("The notebook changed. Ask again.");
+        const access = new NoteAccess(tx, current);
+        permission =
+          (await access.notebookLevels([notebook.id])).get(notebook.id) ??
+          permission;
+      }
+      if (permission !== "write")
+        throw new Refusal("Access to create notes changed.");
+      this.checkProfile(current);
+      const id = await tx.notes.add({
+        title: title.slice(0, 500),
+        sessionId: this.sessionId(),
+        content: { type: "tiptap", data: html }
+      });
+      if (notebook) await tx.notes.addToNotebook(notebook.id, id);
+      this.checkProfile(current);
+      return id;
     });
-    if (notebook) await this.db.notes.addToNotebook(notebook.id, noteId);
     this.hooks.used("created", [{ id: noteId, title }]);
     return { text: `Made the note "${title}". [id: ${noteId}]` };
   }
@@ -416,6 +442,7 @@ export class NoteTools {
     newTitle?: string
   ): Promise<ToolResult> {
     const note = await this.note(noteId, "write");
+    const original = await this.db.content.findByNoteId(noteId);
     const before = await this.markdown(note);
     if (
       kind === "update" &&
@@ -428,36 +455,50 @@ export class NoteTools {
     const after = kind === "append" ? `${before.trimEnd()}\n\n${body}` : body;
     await this.allowed({ kind, noteId, title, before, after });
 
-    // the answer may have taken a while: look again
-    const current = await this.note(noteId, "write");
-    if (this.hooks.isBusy(noteId))
-      throw new Refusal(
-        "The user is writing in this note just now. Try again in a little while."
-      );
-    const content = await this.db.content.findByNoteId(noteId);
-    if (content && (await this.markdown(current)) !== before)
-      throw new Refusal("The note has changed meanwhile. Read it again first.");
-
-    // what is there now stays in the note's history, so any change can be undone
-    if (content && !(await isInHistory(this.db, noteId, content.data)))
-      await this.db.noteHistory.add(`${Date.now() - 1}`, {
-        noteId,
-        title: current.title,
-        type: content.type,
-        data: content.data
-      });
     const added = markdownToHtml(body);
-    await this.db.notes.add({
-      id: noteId,
-      title,
-      sessionId: this.sessionId(),
-      content: {
-        type: "tiptap",
-        data:
-          kind === "append"
-            ? `${content?.data || ""}${added}`
-            : added || "<p></p>"
-      }
+    await this.db.transaction(async (tx) => {
+      const profile = this.currentProfile();
+      const access = new NoteAccess(tx, profile);
+      if ((await access.level(noteId)) !== "write")
+        throw new Refusal("Access to this note changed.");
+      const current = await tx.notes.note(noteId);
+      const content = await tx.content.findByNoteId(noteId);
+      if (
+        !current ||
+        current.title !== note.title ||
+        current.dateModified !== note.dateModified ||
+        current.contentId !== note.contentId ||
+        content?.id !== original?.id ||
+        content?.dateModified !== original?.dateModified ||
+        content?.data !== original?.data ||
+        (kind === "update" &&
+          (await tx.relations.from(current, "attachment").count()))
+      )
+        throw new Refusal(
+          "The note has changed meanwhile. Read it again first."
+        );
+
+      if (content && !(await isInHistory(tx, noteId, content.data)))
+        await tx.noteHistory.add(getId(), {
+          noteId,
+          title: current.title,
+          type: content.type,
+          data: content.data
+        });
+      this.checkProfile(profile, noteId);
+      await tx.notes.add({
+        id: noteId,
+        ...(kind === "update" && newTitle ? { title } : {}),
+        sessionId: this.sessionId(),
+        content: {
+          type: "tiptap",
+          data:
+            kind === "append"
+              ? `${content?.data || ""}${added}`
+              : added || "<p></p>"
+        }
+      });
+      this.checkProfile(profile, noteId);
     });
     // an open editor takes it in as it does what sync brings
     for (const item of [
@@ -471,6 +512,28 @@ export class NoteTools {
     return {
       text: `${kind === "append" ? "Added to" : "Changed"} "${title}".`
     };
+  }
+
+  private currentProfile() {
+    const current = this.hooks.currentProfile
+      ? this.hooks.currentProfile()
+      : this.profile;
+    if (
+      !current ||
+      current.id !== this.profile.id ||
+      (current.askFirst && !this.profile.askFirst)
+    )
+      throw new Refusal("The access profile changed. Ask again.");
+    return current;
+  }
+
+  private checkProfile(profile: AccessProfile, noteId?: string) {
+    if (this.currentProfile() !== profile)
+      throw new Refusal("The access profile changed. Ask again.");
+    if (noteId && this.hooks.isBusy(noteId))
+      throw new Refusal(
+        "The user is writing in this note just now. Try again in a little while."
+      );
   }
 
   private async allowed(change: ProposedChange) {
@@ -566,12 +629,14 @@ export class NoteTools {
     return `${at ? "…" : ""}${part}${at + SNIPPET < body.length ? "…" : ""}`;
   }
 
-  private sessionId = () => `ai-${this.slug}-${Date.now()}`;
+  private sessionId = () => `ai-${this.slug}-${Date.now()}.${getId()}`;
 }
 
 /** The AI tool a version was made by, if it was one: its name in small letters. */
 export function toolOfSession(sessionId: string) {
-  return sessionId.match(/[_-]ai-([a-z0-9-]+)-\d+$/)?.[1].replace(/-/g, " ");
+  return sessionId
+    .match(/[_-]ai-([a-z0-9-]+)-\d+(?:\.[a-f0-9]+)?$/)?.[1]
+    .replace(/-/g, " ");
 }
 
 const same = (a: string, b: string) =>

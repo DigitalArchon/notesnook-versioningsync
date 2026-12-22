@@ -119,9 +119,9 @@ export const DAConfigSettings: SettingsGroup[] = [
         "fullerHistory",
         "Fuller version history",
         "Also keeps versions of notes you edit on your phone and other " +
-          'devices, marked "received". A note locked or permanently deleted ' +
-          "on another device loses its history here too, and versions of " +
-          "locked notes stay readable when you change the vault password."
+          'devices, marked "received". Locking a note on another device ' +
+          "removes its readable versions here. Deleting it permanently clears " +
+          "its history. Locked versions follow vault password changes."
       ),
       {
         ...feature(
@@ -132,7 +132,8 @@ export const DAConfigSettings: SettingsGroup[] = [
             "tool shares between them (DA Drive, Syncthing, Dropbox, Google " +
             "Drive, a network share), or directly through Tor. They are " +
             "encrypted with your account's key first, and never go to " +
-            "Notesnook's server."
+            "Notesnook's server. Local-only notes stay on this computer. " +
+            "Disabling sync on this device pauses history sync too."
         ),
         isHidden: () => !IS_DESKTOP_APP
       },

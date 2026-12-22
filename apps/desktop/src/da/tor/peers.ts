@@ -18,6 +18,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 */
 
 import { EventEmitter } from "events";
+import { setTimeout as wait } from "timers/promises";
 import { existsSync, readFileSync } from "fs";
 import { mkdir, rm } from "fs/promises";
 import { Server, createServer } from "net";
@@ -99,7 +100,7 @@ export class Peers extends EventEmitter {
   private pairing?: PeersState["pairing"] & { onion?: string };
   private pairingError?: string;
   private lastPaired?: PeersState["lastPaired"];
-  private using = 0;
+  private pairingAttempt?: AbortController;
   private wasRemoved = false;
   private timer?: NodeJS.Timeout;
   private runAt = Infinity;
@@ -167,8 +168,9 @@ export class Peers extends EventEmitter {
 
   stop() {
     this.run++;
-    clearTimeout(this.timer);
-    this.runAt = Infinity;
+    this.cancelTimer();
+    this.pairingAttempt?.abort();
+    this.pairingAttempt = undefined;
     for (const name of [...this.servers.keys()]) this.closeServer(name);
     for (const wire of this.wires) wire.close();
     this.pairing = undefined;
@@ -200,7 +202,11 @@ export class Peers extends EventEmitter {
     };
     await this.save();
     this.changedState();
-    if (!this.isNeeded()) return this.tor.stop();
+    if (!this.isNeeded()) {
+      this.cancelTimer();
+      if (!this.pairing && !this.pairingAttempt) this.tor.stop();
+      return;
+    }
     this.publish();
     this.schedule(0); // so that the others hear of it
   }
@@ -222,6 +228,7 @@ export class Peers extends EventEmitter {
     };
     try {
       const secret = await secretOf(pairing.code);
+      check();
       await this.tor.start();
       check();
       const to = await this.listen("pair", async (wire) => {
@@ -261,31 +268,56 @@ export class Peers extends EventEmitter {
   /** Uses a code another computer shows. Gives that computer's name. */
   async useCode(text: string) {
     const code = readCode(text);
-    const using = ++this.using;
+    this.pairingAttempt?.abort();
+    const attempt = (this.pairingAttempt = new AbortController());
+    const { signal } = attempt;
+    try {
+      return await this.pair(code, signal);
+    } finally {
+      if (this.pairingAttempt === attempt) this.pairingAttempt = undefined;
+    }
+  }
+
+  private async pair(code: ReturnType<typeof readCode>, signal: AbortSignal) {
     const check = () => {
-      if (using === this.using && this.stored) return;
+      if (!signal.aborted && this.stored) return;
       throw new Error("Cancelled.");
     };
     const secret = await secretOf(code);
+    check();
     await this.tor.start();
+    check();
     const until = Date.now() + TO_FIND_THE_CODE;
     for (;;) {
       check();
       try {
         const wire = this.keep(
-          await connectTo(this.tor.socks, secret.onion.address, PAIRING_PORT)
+          await connectTo(
+            this.tor.socks,
+            secret.onion.address,
+            PAIRING_PORT,
+            signal
+          )
         );
         try {
           check();
           const computer = await pairAsSecond(wire, this.me(), secret.proof);
+          check();
+          await this.add(computer, signal);
+          check();
           this.wasRemoved = false;
-          await this.add(computer);
-          await this.exchange(wire, computer.id).catch(() => undefined);
+          // Pairing is committed. A first exchange can take much longer and
+          // belongs to sync, so it must not keep the Cancel dialog open.
+          void this.exchange(wire, computer.id)
+            .catch(() => undefined)
+            .finally(() => this.drop(wire));
           return computer.name;
-        } finally {
+        } catch (error) {
           this.drop(wire);
+          throw error;
         }
       } catch (e) {
+        check();
         if (!(e instanceof Broken)) throw e;
         if (Date.now() > until) {
           if (!this.isNeeded()) this.tor.stop();
@@ -293,7 +325,7 @@ export class Peers extends EventEmitter {
             "The other computer couldn't be found. Check that it still shows this code, and that it says it is ready."
           );
         }
-        await new Promise((resolve) => setTimeout(resolve, 10_000));
+        await wait(10_000, undefined, { signal }).catch(check);
         check();
         await this.forgetLookups();
       }
@@ -301,17 +333,32 @@ export class Peers extends EventEmitter {
   }
 
   cancelUse() {
-    this.using++;
+    this.pairingAttempt?.abort();
+    this.pairingAttempt = undefined;
     if (!this.isNeeded() && !this.pairing) this.tor.stop();
   }
 
-  private async add(computer: Computer) {
+  private async add(computer: Computer, signal?: AbortSignal) {
     const { stored } = this;
-    if (!stored) throw new Error("Cancelled.");
+    if (!stored || signal?.aborted) throw new Error("Cancelled.");
     const { id, name, onion, client } = computer;
-    stored.members[id] = { id, name, onion, client, clock: this.nextClock() };
+    const previous = stored.members[id];
+    const member = { id, name, onion, client, clock: this.nextClock() };
+    stored.members[id] = member;
+    try {
+      await this.save();
+      if (this.stored !== stored || signal?.aborted)
+        throw new Error("Cancelled.");
+    } catch (error) {
+      if (stored.members[id] === member) {
+        if (previous) stored.members[id] = previous;
+        else delete stored.members[id];
+        if (signal?.aborted)
+          await put(this.file, Buffer.from(JSON.stringify(stored)));
+      }
+      throw error;
+    }
     delete this.errors[id];
-    await this.save();
     this.failures = 0;
     this.changedState();
     this.publish();
@@ -414,8 +461,10 @@ export class Peers extends EventEmitter {
   }
 
   private stopSoon() {
+    this.cancelTimer();
     setTimeout(() => {
-      if (!this.isNeeded() && !this.pairing) this.tor.stop();
+      if (!this.isNeeded() && !this.pairing && !this.pairingAttempt)
+        this.tor.stop();
     }, 5000);
   }
 
@@ -495,21 +544,28 @@ export class Peers extends EventEmitter {
   }
 
   /** Runs in at most `delay`: an earlier time already set stays. */
+  private cancelTimer() {
+    clearTimeout(this.timer);
+    this.timer = undefined;
+    this.runAt = Infinity;
+  }
+
   private schedule(delay: number) {
-    if (!this.stored || Date.now() + delay >= this.runAt) return;
+    if (!this.isNeeded() || Date.now() + delay >= this.runAt) return;
     clearTimeout(this.timer);
     this.runAt = Date.now() + delay;
     this.timer = setTimeout(() => this.syncAll(), delay);
   }
 
   private async syncAll() {
-    this.runAt = Infinity;
+    this.cancelTimer();
+    if (!this.isNeeded()) return;
     const { run } = this;
     let areAllDone = false;
     try {
       const wasReady = this.tor.state.step === "ready";
       await this.tor.start();
-      if (run !== this.run) return;
+      if (run !== this.run || !this.isNeeded()) return;
       if (!wasReady || !this.servers.has("sync")) await this.publish();
       if (this.hasStaleLookups) await this.forgetLookups();
       const done = await Promise.all(
