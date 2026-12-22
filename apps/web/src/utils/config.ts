@@ -68,7 +68,8 @@ function logout() {
     "colorScheme",
     "followSystemTheme",
     "doubleSpacedLines",
-    "appLanguage"
+    "appLanguage",
+    "da:features"
   ];
   const vals = {} as Record<string, any>;
 

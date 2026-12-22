@@ -23,6 +23,7 @@ import { Flex, Text } from "@theme-ui/components";
 import { store as appStore } from "../../stores/app-store";
 import { store as settingStore } from "../../stores/setting-store";
 import { db } from "../../common/db";
+import { clearTitle, clearTitleRow, useClearLists } from "../../da/clear-lists";
 import {
   Edit,
   Shortcut,
@@ -57,6 +58,7 @@ function Tag(props: TagProps) {
       : null
   );
   const isSelected = !!currentContext;
+  const isClear = useClearLists();
 
   return (
     <ListItem
@@ -69,7 +71,12 @@ function Tag(props: TagProps) {
       }}
       title={
         <Flex
-          sx={{ alignItems: "center", justifyContent: "center", gap: "small" }}
+          sx={{
+            alignItems: "center",
+            justifyContent: "center",
+            gap: "small",
+            ...(isClear ? clearTitleRow : {})
+          }}
         >
           <TagIcon size={14} color={isSelected ? "icon-selected" : "icon"} />
           <Text
@@ -81,7 +88,8 @@ function Tag(props: TagProps) {
               overflow: "hidden",
               textOverflow: "ellipsis",
               fontWeight: "body",
-              display: "block"
+              display: "block",
+              ...(isClear ? clearTitle(true) : {})
             }}
           >
             {item.title}

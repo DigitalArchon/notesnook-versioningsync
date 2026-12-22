@@ -102,6 +102,7 @@ import {
 } from "../icons";
 import { Context } from "../list-container/types";
 import ListItem from "../list-item";
+import { useClearLists } from "../../da/clear-lists";
 import { PublishDialog } from "../publish-view";
 import TimeAgo from "../time-ago";
 import { NoteExpiryDateDialog } from "../../dialogs/note-expiry-date-dialog";
@@ -132,6 +133,7 @@ function Note(props: NoteProps) {
   const isOpened = useEditorStore((store) => store.isNoteOpen(item.id));
   const primary: SchemeColors = color ? color.colorCode : "accent-selected";
   const dateFormat = useSettingStore((store) => store.dateFormat);
+  const isClear = useClearLists();
 
   return (
     <ListItem
@@ -165,11 +167,13 @@ function Note(props: NoteProps) {
         useEditorStore.getState().openSession(note, { openInNewTab: true })
       }
       header={
-        <Flex sx={{ alignItems: "center", mb: 1 }}>
-          <Text variant="subBody">
-            {formatDate(date, { type: "date", dateFormat })}
-          </Text>
-        </Flex>
+        isClear ? undefined : (
+          <Flex sx={{ alignItems: "center", mb: 1 }}>
+            <Text variant="subBody">
+              {formatDate(date, { type: "date", dateFormat })}
+            </Text>
+          </Flex>
+        )
       }
       footer={
         <Flex
@@ -195,6 +199,11 @@ function Note(props: NoteProps) {
             </>
           ) : (
             <>
+              {isClear && (
+                <Text variant="subBody">
+                  {formatDate(date, { type: "date", dateFormat })}
+                </Text>
+              )}
               {note.conflicted && <Alert size={15} color="icon-error" />}
 
               {note.localOnly && <SyncOff size={13} />}

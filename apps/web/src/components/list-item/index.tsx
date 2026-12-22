@@ -31,6 +31,12 @@ import { alpha } from "@theme-ui/color";
 import { Item } from "@notesnook/core";
 import { setDragData } from "../../utils/data-transfer";
 import { strings } from "@notesnook/intl";
+import {
+  clearBody,
+  clearItem,
+  clearTitle,
+  useClearLists
+} from "../../da/clear-lists";
 
 type ListItemProps<TItem extends Item, TContext> = {
   colors?: {
@@ -41,6 +47,8 @@ type ListItemProps<TItem extends Item, TContext> = {
   isFocused?: boolean;
   isCompact?: boolean;
   isDisabled?: boolean;
+  /** DA fork: never drawn as "Clearer lists" does (search results) */
+  isPlain?: boolean;
   item: TItem;
   draggable?: boolean;
 
@@ -89,6 +97,7 @@ function ListItem<TItem extends Item, TContext>(
     draggable
   } = props;
 
+  const isClear = useClearLists() && !props.isPlain;
   const listItemRef = useRef<HTMLDivElement>(null);
   const { openMenu, target } = useMenuTrigger();
   const isMenuTarget = target && target === listItemRef.current;
@@ -176,7 +185,8 @@ function ListItem<TItem extends Item, TContext>(
           backgroundColor:
             isSelected || isFocused ? "background-selected" : background
         },
-        ...sx
+        ...sx,
+        ...(isClear ? clearItem(isCompact) : {})
       }}
       onKeyUp={(e) => {
         if (e.key !== "Enter") {
@@ -210,7 +220,8 @@ function ListItem<TItem extends Item, TContext>(
             fontWeight: isCompact ? "body" : "medium",
             color:
               selected && heading === "heading" ? `heading-selected` : heading,
-            display: "block"
+            display: "block",
+            ...(isClear ? { ...clearTitle(isCompact), flex: 1 } : {})
           }}
         >
           {props.title}
@@ -235,7 +246,8 @@ function ListItem<TItem extends Item, TContext>(
             position: "relative",
             display: "-webkit-box",
             WebkitLineClamp: 4,
-            WebkitBoxOrient: "vertical"
+            WebkitBoxOrient: "vertical",
+            ...(isClear ? clearBody : {})
           }}
         >
           {props.body}

@@ -47,6 +47,7 @@ import { store as settingStore } from "../../stores/setting-store";
 import { Multiselect } from "../../common/multi-select";
 import { strings } from "@notesnook/intl";
 import { db } from "../../common/db";
+import { clearTitle, clearTitleRow, useClearLists } from "../../da/clear-lists";
 import {
   createSetDefaultHomepageMenuItem,
   withFeatureCheck
@@ -84,6 +85,7 @@ export function Notebook(props: NotebookProps) {
       : null
   );
   const isOpened = !!currentContext;
+  const isClear = useClearLists();
   const dragTimeout = useRef(0);
   const { isDragEntering, isDragLeaving } = useDragHandler(`id_${item.id}`);
 
@@ -124,7 +126,12 @@ export function Notebook(props: NotebookProps) {
       }}
       title={
         <Flex
-          sx={{ alignItems: "center", justifyContent: "center", gap: "small" }}
+          sx={{
+            alignItems: "center",
+            justifyContent: "center",
+            gap: "small",
+            ...(isClear ? clearTitleRow : {})
+          }}
         >
           {isExpandable ? (
             <Button
@@ -162,7 +169,8 @@ export function Notebook(props: NotebookProps) {
               overflow: "hidden",
               textOverflow: "ellipsis",
               fontWeight: "body",
-              display: "block"
+              display: "block",
+              ...(isClear ? clearTitle(true) : {})
             }}
           >
             {item.title}

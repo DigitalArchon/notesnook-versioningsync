@@ -33,6 +33,7 @@ import { ListLoader } from "../components/loaders/list-loader";
 import { debounce } from "@notesnook/common";
 import { strings } from "@notesnook/intl";
 import { SidebarScroller } from "../components/sidebar-scroller";
+import { useClearLists } from "../da/clear-lists";
 
 export function Notebooks() {
   const roots = useStore((store) => store.notebooks);
@@ -45,6 +46,7 @@ export function Notebooks() {
     >(null);
   const setSelectedItems = useSelectionStore((store) => store.setSelectedItems);
   const isSelected = useSelectionStore((store) => store.isSelected);
+  const isClear = useClearLists();
   const selectItem = useSelectionStore((store) => store.selectItem);
   const deselectItem = useSelectionStore((store) => store.deselectItem);
   const toggleSelection = useSelectionStore(
@@ -97,7 +99,7 @@ export function Notebooks() {
           <VirtualizedTree
             testId="notebooks-list"
             rootId={"root"}
-            itemHeight={26}
+            itemHeight={isClear ? undefined : 26}
             treeRef={treeRef}
             deselectAll={() => toggleSelection(false)}
             bulkSelect={setSelectedItems}
@@ -114,10 +116,10 @@ export function Notebooks() {
                 parent.id === "root"
                   ? notebooks
                   : await db.relations
-                    .from({ type: "notebook", id: parent.id }, "notebook")
-                    .selector.sorted(
-                      db.settings.getGroupOptions("notebooks")
-                    );
+                      .from({ type: "notebook", id: parent.id }, "notebook")
+                      .selector.sorted(
+                        db.settings.getGroupOptions("notebooks")
+                      );
               for (let i = 0; i < grouping.length; ++i) {
                 const notebook = await grouping.item(i);
                 if (!notebook.item) continue;

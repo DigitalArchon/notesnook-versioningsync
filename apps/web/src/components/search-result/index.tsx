@@ -44,6 +44,7 @@ function SearchResult(props: SearchResultProps) {
   return (
     <Flex sx={{ flexDirection: "column" }}>
       <ListItem
+        isPlain
         isFocused={isOpened}
         item={item}
         menuItems={menuItems}
@@ -134,6 +135,7 @@ function SearchResult(props: SearchResultProps) {
       {isExpanded && !isCompact
         ? item.content.map((match, index) => (
             <ListItem
+              isPlain
               key={`${item.id}${index}`}
               isFocused={false}
               item={item}

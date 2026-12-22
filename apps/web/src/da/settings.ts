@@ -18,7 +18,12 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 */
 
 import { Extension } from "../components/icons";
-import { SectionGroup, SettingsGroup } from "../dialogs/settings/types";
+import {
+  SectionGroup,
+  Setting,
+  SettingsGroup
+} from "../dialogs/settings/types";
+import { DAFeatures, setDAFeature, useDAFeatures } from "./features";
 import { FORK_NOTICE, FORK_REPO_URL } from "./fork";
 
 // DA Config strings are English only for now: they live here, not in
@@ -36,6 +41,30 @@ const openForkPage = {
   title: "Open the fork's page",
   variant: "secondary" as const
 };
+
+type Switches = {
+  [K in keyof DAFeatures]: DAFeatures[K] extends boolean ? K : never;
+}[keyof DAFeatures];
+
+/** A setting with a switch for one of the fork's features. */
+const feature = (
+  key: Switches,
+  title: string,
+  description: string
+): Setting => ({
+  key: `da-${key}`,
+  keywords: ["da config"],
+  title,
+  description,
+  onStateChange: (listener) => useDAFeatures.subscribe(listener),
+  components: [
+    {
+      type: "toggle",
+      isToggled: () => useDAFeatures.getState()[key],
+      toggle: () => setDAFeature(key, !useDAFeatures.getState()[key])
+    }
+  ]
+});
 
 export const DAConfigSettings: SettingsGroup[] = [
   {
@@ -58,14 +87,19 @@ export const DAConfigSettings: SettingsGroup[] = [
     header: "Features",
     settings: [
       {
-        key: "da-no-features",
-        title: "No features yet",
+        key: "da-features-notice",
+        title: "Everything here is optional",
         description:
-          "Each of the fork's features will appear here with a switch of its " +
-          "own, off until you turn it on. With every switch off, the app " +
-          "works exactly as Notesnook does.",
+          "Each feature is off until you turn it on. With every switch off, " +
+          "the app works as Notesnook does.",
         components: []
-      }
+      },
+      feature(
+        "clearLists",
+        "Clearer lists",
+        "In every list, large bold titles that wrap instead of being cut " +
+          "off, a two-line preview in a muted colour, and a line between items."
+      )
     ]
   }
 ];
