@@ -1,0 +1,75 @@
+# The AppImage
+
+This fork is released only as an AppImage for x86-64 Linux with glibc 2.35 or newer (Ubuntu 22.04,
+Debian 12, Fedora 36 and later).
+
+## Checking a release
+
+The build is reproducible: the same commit gives the same AppImage, byte for byte, on any machine.
+So you needn't take the release's word for what is in it. With git and rootless Podman:
+
+```sh
+git clone https://github.com/DigitalArchon/notesnook-versioningsync
+cd notesnook-versioningsync
+git checkout <the release's tag>
+packaging/build-appimage.sh build
+```
+
+Then compare the `.sha256` in `dist/` with the release's. `packaging/build-appimage.sh check` builds
+twice from scratch, under different conditions, and compares the two. The first build downloads
+about 1 GB and needs about 10 GB of disk and 5 GB of memory.
+
+What makes it so:
+
+- **Everything downloaded is pinned** in [`appimage/pins.sh`](appimage/pins.sh): the Ubuntu 22.04
+  build image by digest, its packages by a dated archive snapshot, and Node.js, Yarn, Electron, its
+  headers and the AppImage runtime by SHA-256. npm packages are checked against the hashes in the
+  lockfiles. Notesnook's own build takes the two default themes from whatever the themes
+  repository holds that day; here they come from one commit, checked by hash.
+- **The build has no network.** Everything is fetched and checked first, then the container that
+  builds is started without a network, so anything not pinned stops the build.
+- **Time and place are taken out.** Every timestamp is the commit's, and the build fails if a build
+  folder's name is left anywhere in the AppImage.
+- **It fails rather than differ.** Notesnook's installer carries on when one of its patches to a
+  dependency can't be applied. This build allows only the three known not to matter to the app
+  ([`appimage/build.sh`](appimage/build.sh) says why), and stops at any other.
+
+## The sandbox
+
+Electron apps contain attacks from what they display inside Chromium's sandbox. That needs user
+namespaces, which some systems refuse to programs they don't know. Ubuntu does since 23.10.
+Notesnook's own AppImage then runs without the sandbox and doesn't say so. This one asks.
+
+To allow the sandbox on Ubuntu, give the AppImage an AppArmor profile, with the path you keep it at:
+
+```sh
+sudo tee /etc/apparmor.d/notesnook-da >/dev/null <<'PROFILE'
+abi <abi/4.0>,
+include <tunables/global>
+
+profile notesnook-da /home/*/Applications/Notesnook-DA-*.AppImage flags=(unconfined) {
+  userns,
+}
+PROFILE
+sudo apparmor_parser -r /etc/apparmor.d/notesnook-da
+```
+
+This lets the AppImage make user namespaces, as Ubuntu's own profiles do for Chrome and VS Code. It
+restricts and allows nothing else. Then start Notesnook again.
+
+If you chose to start without the sandbox, that is remembered in
+`~/.config/notesnook-da/run-without-sandbox`. Delete the file to be asked again.
+
+## Making a release
+
+1. `release.env` has the release number for this version of Notesnook. Raise it, or set it back to
+   1 after moving to a new version of Notesnook.
+2. Commit, then `packaging/build-appimage.sh check`.
+3. Build the same commit on at least one other machine and compare the hashes: some differences
+   only show between machines.
+4. Tag it, and publish the `.AppImage`, `.sha256` and `.zsync` from `dist/` as a GitHub release.
+   The `.zsync` lets AppImageUpdate, Gear Lever and AppImageLauncher fetch only what changed. The
+   app itself never looks for updates.
+
+After moving to a new version of Notesnook, `pins.sh` needs its Electron version if the lockfile's
+changed. The build says so.

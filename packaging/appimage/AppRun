@@ -1,0 +1,49 @@
+#!/bin/sh
+# Notesnook AppImage entry point. Its one job beyond starting the app is Chromium's sandbox, which
+# contains the damage if something in a note (a web clip, an embed) attacks the app. It needs user
+# namespaces, which Ubuntu, for one, refuses to programs it has no AppArmor profile for. Upstream's
+# AppImage then runs without the sandbox and says nothing; here the user is asked.
+HERE="$(dirname "$(readlink -f "$0")")"
+APP="$HERE/usr/lib/notesnook/notesnook"
+ACCEPTED="${XDG_CONFIG_HOME:-$HOME/.config}/notesnook-da/run-without-sandbox"
+
+sandbox_blocked() {
+    if command -v unshare >/dev/null 2>&1; then
+        ! unshare -Ur true 2>/dev/null
+    else  # no way to try: only what the kernel's own settings say
+        [ "$(cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns 2>/dev/null)" = 1 ] ||
+        [ "$(cat /proc/sys/kernel/unprivileged_userns_clone 2>/dev/null)" = 0 ] ||
+        [ "$(cat /proc/sys/user/max_user_namespaces 2>/dev/null)" = 0 ]
+    fi
+}
+
+for arg in "$@"; do
+    [ "$arg" = --no-sandbox ] && exec "$APP" "$@"
+done
+sandbox_blocked || exec "$APP" "$@"
+
+HELP="https://github.com/DigitalArchon/notesnook-versioningsync/blob/master/packaging/README.md"
+if [ ! -e "$ACCEPTED" ]; then
+    title="Notesnook (unofficial fork)"
+    text="This system does not let Notesnook use its sandbox, which protects you if something in a note, such as a web clip, attacks the app.
+
+You can allow the sandbox (recommended); it takes one command, given here:
+$HELP
+
+Or start Notesnook without it. This is remembered on this computer."
+    if command -v zenity >/dev/null 2>&1; then
+        zenity --question --default-cancel --no-markup --width=480 --title="$title" --text="$text" \
+            --ok-label="Start without the sandbox" --cancel-label="Quit" 2>/dev/null
+    elif command -v kdialog >/dev/null 2>&1; then
+        kdialog --title "$title" --warningcontinuecancel "$text" \
+            --continue-label "Start without the sandbox" --cancel-label "Quit" 2>/dev/null
+    else
+        printf '%s\n\n%s\n' "$text" "To start it without the sandbox: add --no-sandbox" >&2
+        command -v notify-send >/dev/null 2>&1 &&
+            notify-send "$title" "Not started: this system blocks its sandbox. See $HELP" 2>/dev/null
+        false
+    fi || exit 1
+    mkdir -p "$(dirname "$ACCEPTED")" && : > "$ACCEPTED"
+fi
+echo "Notesnook: starting without Chromium's sandbox, as chosen before (delete $ACCEPTED to be asked again)" >&2
+exec "$APP" --no-sandbox "$@"

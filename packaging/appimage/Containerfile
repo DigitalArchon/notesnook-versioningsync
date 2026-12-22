@@ -1,0 +1,22 @@
+# The AppImage build environment: Ubuntu 22.04 pinned by digest, packages from a dated archive
+# snapshot. The host's CA bundle comes in as /hostca.crt, a copy build-appimage.sh puts in the
+# build context, only so apt can reach the snapshot over HTTPS until ca-certificates is
+# installed, and is removed again; packages are verified by apt's signatures.
+ARG BASE_IMAGE
+FROM ${BASE_IMAGE}
+ARG APT_SNAPSHOT
+ENV DEBIAN_FRONTEND=noninteractive LC_ALL=C.UTF-8 TZ=UTC
+COPY hostca.crt /hostca.crt
+RUN rm -f /etc/apt/sources.list && printf '%s\n' \
+      'Types: deb' \
+      "URIs: https://snapshot.ubuntu.com/ubuntu/${APT_SNAPSHOT}/" \
+      'Suites: jammy jammy-updates jammy-security' \
+      'Components: main universe' \
+      'Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg' > /etc/apt/sources.list.d/ubuntu.sources \
+ && echo 'Acquire::https::CaInfo "/hostca.crt";' > /etc/apt/apt.conf.d/99hostca \
+ && apt-get update -o Acquire::Retries=3 \
+ && apt-get install -y --no-install-recommends -o Acquire::Retries=3 \
+      ca-certificates curl xz-utils git python3 make gcc g++ binutils file \
+      squashfs-tools desktop-file-utils zsync \
+ && rm /etc/apt/apt.conf.d/99hostca /hostca.crt \
+ && rm -rf /var/lib/apt/lists/*
