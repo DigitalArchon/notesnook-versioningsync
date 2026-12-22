@@ -3,7 +3,14 @@
 > supported by Streetwriters, the makers of Notesnook. Please report problems with it
 > [here](https://github.com/DigitalArchon/notesnook-versioningsync/issues), not to them.
 >
-> It adds optional features to the Linux desktop app, each switched on in **Settings > DA Config**.
+> It adds optional features to the Linux desktop app, each switched on in **Settings > DA Config**:
+>
+> - **Clearer lists:** large bold titles that wrap, a two-line preview, and a line between items;
+> - **Clearer search results:** each note on its own, its matches indented under a large title;
+> - **Fuller version history:** also keeps versions of edits made on your phone and other devices;
+> - **Version history synced between your computers,** encrypted, through any folder you share
+>   between them (DA Drive, Syncthing, Dropbox, a network share), never through Notesnook's server.
+>
 > With every switch off it works as Notesnook does, except that:
 >
 > - it is an app of its own, **Notesnook DA**, with its own data folder, so you can use it beside the
