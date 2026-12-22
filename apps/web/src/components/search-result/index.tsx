@@ -27,6 +27,8 @@ import { ChevronDown, ChevronRight } from "../icons";
 import { noteMenuItems } from "../note";
 import { db } from "../../common/db";
 import { MenuItem } from "@notesnook/ui";
+import { ClearSearchResult } from "../../da/clear-search-result";
+import { useDAFeatures } from "../../da/features";
 
 type SearchResultProps = {
   item: HighlightedResult;
@@ -185,9 +187,16 @@ function SearchResult(props: SearchResultProps) {
   );
 }
 
-export default React.memo(SearchResult);
+export default React.memo(function (props: SearchResultProps) {
+  const isClear = useDAFeatures((state) => state.clearSearch);
+  return isClear ? (
+    <ClearSearchResult {...props} />
+  ) : (
+    <SearchResult {...props} />
+  );
+});
 
-function Match({ match }: { match: TMatch }) {
+export function Match({ match }: { match: TMatch }) {
   return (
     <Fragment key={match.id}>
       <span>{match.prefix}</span>
@@ -197,7 +206,7 @@ function Match({ match }: { match: TMatch }) {
   );
 }
 
-async function menuItems(
+export async function menuItems(
   item: HighlightedResult,
   ids?: string[]
 ): Promise<MenuItem[]> {

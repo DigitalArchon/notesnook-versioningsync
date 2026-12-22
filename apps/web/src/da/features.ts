@@ -26,7 +26,8 @@ import Config from "../utils/config";
  * a switch does nothing, and changes nothing on screen, while it is off.
  */
 const DEFAULTS = {
-  clearLists: false
+  clearLists: false,
+  clearSearch: false
 };
 
 export type DAFeatures = typeof DEFAULTS;

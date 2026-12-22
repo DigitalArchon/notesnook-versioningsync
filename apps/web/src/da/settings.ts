@@ -99,6 +99,12 @@ export const DAConfigSettings: SettingsGroup[] = [
         "Clearer lists",
         "In every list, large bold titles that wrap instead of being cut " +
           "off, a two-line preview in a muted colour, and a line between items."
+      ),
+      feature(
+        "clearSearch",
+        "Clearer search results",
+        "Each note found stands on its own, with a large title and how many " +
+          "matches it has. The matches are indented under it, three at first."
       )
     ]
   }
