@@ -24,13 +24,14 @@ import {
   nativeTheme,
   shell,
   dialog,
-  ipcMain
+  ipcMain,
+  session
 } from "electron";
 import { isDevelopment } from "./utils";
 import { registerProtocol, PROTOCOL_URL } from "./utils/protocol";
 import { setupCheckout } from "./utils/checkout";
 import { configureAutoUpdater } from "./utils/autoupdater";
-import { IS_DA_FORK } from "./da/fork";
+import { IS_DA_FORK, SPELLCHECK_DICTIONARIES_URL } from "./da/fork";
 import { getBackgroundColor, getTheme, setTheme } from "./utils/theme";
 import { setupMenu } from "./utils/menu";
 import { WindowState } from "./utils/window-state";
@@ -101,6 +102,14 @@ async function createWindow() {
   ) {
     cliOptions.hidden = true;
   }
+
+  // DA fork: set before the window exists, so its very first requests already
+  // use them (otherwise Electron fetches dictionaries from Google first, and
+  // bypasses the user's proxy until the window has been made).
+  session.defaultSession.setSpellCheckerDictionaryDownloadURL(
+    SPELLCHECK_DICTIONARIES_URL
+  );
+  await session.defaultSession.setProxy({ proxyRules: config.proxyRules });
 
   const mainWindowState = new WindowState({});
   const mainWindow = new BrowserWindow({
@@ -178,7 +187,7 @@ async function createWindow() {
     }
   );
   mainWindow.webContents.session.setSpellCheckerDictionaryDownloadURL(
-    "http://dictionaries.notesnook.com/"
+    SPELLCHECK_DICTIONARIES_URL
   );
   mainWindow.webContents.session.setProxy({ proxyRules: config.proxyRules });
 

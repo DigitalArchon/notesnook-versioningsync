@@ -199,13 +199,13 @@ const SettingsGroups = [
   ...EditorSettings,
   ...LegalSettings,
   ...SupportSettings,
+  ...DAAboutSettings,
   ...AboutSettings,
   ...SubscriptionSettings,
   ...ServersSettings,
   ...InboxSettings,
   ...NotesnookCircleSettings,
   ...DAConfigSettings,
-  ...DAAboutSettings,
   ...DASupportSettings
 ];
 

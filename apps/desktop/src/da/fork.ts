@@ -23,3 +23,11 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
  * updater never runs (see api/updater.ts and main.ts).
  */
 export const IS_DA_FORK = true;
+
+/**
+ * Upstream downloads spell-check dictionaries over plain http
+ * (http://dictionaries.notesnook.com/, which only redirects to https). The fork
+ * asks for https from the start, so nothing on the way can swap the file.
+ */
+export const SPELLCHECK_DICTIONARIES_URL =
+  "https://dictionaries.notesnook.com/";
