@@ -26,6 +26,8 @@ const fixtures = vi.hoisted(() => ({
   run: vi.fn(),
   stop: vi.fn(),
   tor: vi.fn(),
+  record: vi.fn(),
+  stopRecording: vi.fn(),
   events: new Map<string, (...args: any[]) => void>()
 }));
 vi.mock("@notesnook/core", () => ({
@@ -38,7 +40,9 @@ vi.mock("@notesnook/core", () => ({
     run = fixtures.run;
     stop = fixtures.stop;
     deviceNames = async () => ({});
-  }
+  },
+  recordHistoryDeletions: fixtures.record,
+  stopRecordingHistoryDeletions: fixtures.stopRecording
 }));
 vi.mock("../src/common/db", () => ({
   db: {
@@ -108,6 +112,9 @@ test("restart replaces the timer, disables both transports and refreshes on dele
     undefined,
     expect.any(Function)
   );
+  // deletions are still noted, for when it goes on
+  expect(fixtures.record).toHaveBeenCalled();
+  expect(fixtures.stopRecording).not.toHaveBeenCalled();
   fixtures.events.get("update")?.({ collection: "notehistory" });
   await vi.advanceTimersByTimeAsync(240000);
   expect(fixtures.run).toHaveBeenCalledTimes(1);

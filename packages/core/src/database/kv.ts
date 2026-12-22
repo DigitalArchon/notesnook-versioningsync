@@ -41,6 +41,8 @@ interface KV {
   daHistorySync: unknown;
   /** Payload changes keep the original version's edit date and identity. */
   daHistoryRevisions: Record<string, { revision: number; local: boolean }>;
+  /** Deletions of history not yet taken up by history sync (da/history-deletions) */
+  daHistoryDeletions: { noteId?: string; version?: string; at: number }[];
   /** DA fork: what AI tools may use (da/access-rules), and what they did */
   daAIAccess: unknown;
   daAIAccessLog: unknown;

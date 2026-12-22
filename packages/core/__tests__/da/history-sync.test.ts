@@ -26,6 +26,7 @@ import {
   openPack
 } from "../../src/da/history-pack.js";
 import { CURRENT_DATABASE_VERSION } from "../../src/common.js";
+import { makeSessionContentId } from "../../src/utils/id.js";
 import { KEY_VERSION } from "../../src/api/sync/types.js";
 import type Database from "../../src/api/index.js";
 
@@ -114,6 +115,53 @@ async function texts({ db }: Computer, noteId: string) {
       String((await db.noteHistory.content(s.id))?.data).replace(/<[^>]*>/g, "")
     )
   );
+}
+/** What ordinary sync brings: the changed items, through the real merge. */
+async function receive(
+  { db }: Computer,
+  type: "note" | "content",
+  ...items: any[]
+) {
+  const decrypt = vi
+    .spyOn(db.storage(), "decryptMulti")
+    .mockResolvedValueOnce(items.map((item) => JSON.stringify(item)));
+  await db.syncer.sync.processChunk(
+    {
+      type,
+      count: items.length,
+      items: items.map(({ id }) => ({
+        id,
+        v: CURRENT_DATABASE_VERSION
+      })) as any
+    },
+    [{ version: KEY_VERSION.LEGACY, key: {} as any }],
+    { type: "full" }
+  );
+  decrypt.mockRestore();
+  await (db.syncer.sync as any).receivedHistory.finish();
+}
+/** A note as another computer gets it: deleted, if it is local-only here. */
+async function sendNote(from: Computer, to: Computer, id: string) {
+  const note = (await from.db.notes.collection.records([id]))[id] as any;
+  const { dateModified } = note;
+  await receive(
+    to,
+    "note",
+    note.localOnly ? { id, deleted: true, dateModified } : { ...note }
+  );
+}
+/** All versions in the folder: whose pack they are in, and what is in them. */
+async function inFolder(folder: Folder) {
+  const account = await accountFolder(USER.id);
+  const key = await derivePackKey(KEY as any);
+  const packs = await Promise.all(
+    [...folder.files].map(async ([path, bytes]) => {
+      const [, device, name] = path.split("/");
+      const pack = await openPack(bytes, name, device, account, [key]);
+      return pack.versions.map((version) => ({ ...version, device }));
+    })
+  );
+  return packs.flat();
 }
 const runAll = async (...computers: Computer[]) => {
   for (let round = 0; round < 2; round++)
@@ -794,3 +842,220 @@ test("ordinary sync reporting a late lock preserves the newer DA vault version",
     expect(rows[0].locked).toBe(true);
   }
 });
+
+test("a note locked on a phone leaves no readable version in the folder", async () => {
+  const folder = new Folder();
+  const a = await computer(folder, "computera");
+  a.db.options.daFullerHistory = () => true;
+  await write(a, NOTE, "1", "secret");
+  // enough others for the pack not to be written again anyway
+  for (let i = 0; i < 110; i++) await write(a, OTHER, String(i), `other ${i}`);
+  await a.sync.run();
+  await a.db.sql().updateTable("content").set({ synced: true }).execute();
+  const content = (await a.db.content.findByNoteId(NOTE))!;
+  await receive(a, "content", {
+    ...content,
+    locked: true,
+    data: await a.db
+      .storage()
+      .encrypt({ password: "vault" }, JSON.stringify(p("secret"))),
+    dateModified: content.dateModified + 3600000,
+    dateEdited: content.dateEdited + 3600000
+  });
+  await a.sync.run();
+  const versions = await inFolder(folder);
+  expect(versions.filter((v) => v.noteId === NOTE)).toEqual([]);
+  expect(versions).toHaveLength(110);
+});
+
+test("versions still come when their pack was there before their note", async () => {
+  const folder = new Folder();
+  const a = await computer(folder, "computera");
+  const b = await computer(folder, "computerb");
+  await write(a, NOTE, "1", "one");
+  await sendNote(a, b, NOTE);
+  await runAll(a, b);
+  await a.db.notes.localOnly(true, NOTE);
+  await sendNote(a, b, NOTE);
+  await runAll(a, b);
+  expect(await texts(b, NOTE)).toEqual([]);
+  await delay(5);
+  await a.db.notes.localOnly(false, NOTE);
+  await runAll(a, b);
+  expect(await texts(b, NOTE)).toEqual([]); // the note is still deleted there
+  await sendNote(a, b, NOTE);
+  await b.sync.run();
+  expect(await texts(b, NOTE)).toEqual(["one"]);
+});
+
+test("versions skipped for a local-only note come once it is shared", async () => {
+  const folder = new Folder();
+  const a = await computer(folder, "computera");
+  const b = await computer(folder, "computerb");
+  await write(a, NOTE, "1", "one");
+  await b.db.notes.add({ id: NOTE, title: "Mine", localOnly: true });
+  await runAll(a, b);
+  expect(await texts(b, NOTE)).toEqual([]);
+  await b.db.notes.localOnly(false, NOTE);
+  await b.sync.run();
+  expect(await texts(b, NOTE)).toEqual(["one"]);
+});
+
+test("a third computer's versions come back after a withdrawal it never saw", async () => {
+  const folder = new Folder();
+  const a = await computer(folder, "computera");
+  const b = await computer(folder, "computerb");
+  const c = await computer(folder, "computerc");
+  await write(a, NOTE, "1", "a");
+  await write(c, NOTE, "2", "c");
+  await runAll(a, b, c);
+  await a.db.notes.localOnly(true, NOTE);
+  await runAll(a, b);
+  expect(await texts(b, NOTE)).toEqual([]);
+  await a.db.notes.localOnly(false, NOTE);
+  await runAll(a, b);
+  await b.sync.run();
+  expect(await texts(b, NOTE)).toEqual(["a", "c"]);
+});
+
+test("history deleted while history sync is paused, or stopping, goes from the others", async () => {
+  for (const when of ["paused", "stopping"]) {
+    const folder = new Folder();
+    const a = await computer(folder, "computera");
+    const b = await computer(folder, "computerb");
+    await write(a, NOTE, "1", "one");
+    await runAll(a, b);
+    expect(await texts(b, NOTE)).toEqual(["one"]);
+    await a.db.vault.create("vault");
+    a.sync.stop();
+    if (when === "stopping") {
+      const transport = folder.for(a.id);
+      transport.list = async () => {
+        await a.db.vault.add(NOTE);
+        last.stop();
+        return [];
+      };
+      const last = new HistorySync(a.db, transport, { id: a.id, name: "a" });
+      expect(await last.run()).toBeUndefined();
+    } else await a.db.vault.add(NOTE);
+    a.sync = new HistorySync(a.db, folder.for(a.id), { id: a.id, name: "a" });
+    await runAll(a, b);
+    expect(await texts(b, NOTE)).toEqual([]);
+    expect(await a.db.kv().read("daHistoryDeletions")).toEqual([]);
+  }
+});
+
+test("deleting a local-only note for good is no other computer's affair", async () => {
+  const folder = new Folder();
+  const a = await computer(folder, "computera");
+  const b = await computer(folder, "computerb");
+  const late = await computer(folder, "computerlate");
+  await write(a, NOTE, "1", "shared");
+  await runAll(a, b, late);
+  await write(b, NOTE, "2", "own edit");
+  await a.db.notes.localOnly(true, NOTE);
+  await runAll(a, b);
+  await a.db.notes.moveToTrash(NOTE);
+  await a.db.trash.delete(NOTE);
+  await runAll(a, b);
+  expect(await texts(b, NOTE)).toEqual(["own edit"]);
+  // what was shared before still goes from one that hadn't heard yet
+  await late.sync.run();
+  expect(await texts(late, NOTE)).toEqual([]);
+});
+
+test("a version from the phone is in the folder once, wherever that is", async () => {
+  const first = new Folder();
+  const a = await computer(first, "computera");
+  const b = await computer(first, "computerb");
+  const id = `${NOTE}_received-1000`;
+  const common = {
+    dateCreated: 1000,
+    dateModified: 1000,
+    localOnly: true,
+    locked: false
+  };
+  await a.db.noteHistory.sessionContent.collection.put([
+    {
+      ...common,
+      type: "sessioncontent",
+      id: makeSessionContentId(id),
+      data: p("from the phone"),
+      contentType: "tiptap",
+      title: "Trip",
+      compressed: false
+    }
+  ]);
+  await a.db.noteHistory.collection.put([
+    {
+      ...common,
+      type: "session",
+      id,
+      sessionContentId: makeSessionContentId(id),
+      noteId: NOTE
+    }
+  ]);
+  await runAll(a, b);
+  expect(await texts(b, NOTE)).toEqual(["from the phone"]);
+  expect((await inFolder(first)).map((v) => v.device)).toEqual([a.id]);
+  // in another folder, where the first isn't yet, the second has to
+  const second = new Folder();
+  const sync = new HistorySync(b.db, second.for(b.id), { id: b.id, name: "b" });
+  await sync.run();
+  expect((await inFolder(second)).map((v) => v.device)).toEqual([b.id]);
+});
+
+test.each([1, 2, 3, 4, 5, 6, 7, 8])(
+  "random edits, deletions and local-only switches settle, and leak nothing (%i)",
+  async (seed) => {
+    const notes = [NOTE, OTHER, "7b2aaa23f61b0dca8d9d3ed3"];
+    const settled = { received: 0, removed: 0, sent: 0, waiting: 0 };
+    let state = seed * 7919;
+    const random = () =>
+      (state = (state * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff;
+    const pick = <T>(from: T[]) => from[Math.floor(random() * from.length)];
+    const folder = new Folder();
+    const all = await Promise.all(
+      ["computera", "computerb", "computerc"].map((id) => computer(folder, id))
+    );
+    const isLocal = async ({ db }: Computer, note: string) =>
+      !!(await db.notes.note(note))?.localOnly;
+    /** Written while their note was local-only: text to computer and note. */
+    const secret = new Map<string, [Computer, string]>();
+    const deleted = new Set<string>();
+    for (let step = 0; step < 40; step++) {
+      const [c, note, what] = [pick(all), pick(notes), random()];
+      if (what < 0.4) {
+        const text = `${seed}.${step}`;
+        await write(c, note, String(step), text);
+        if (await isLocal(c, note)) secret.set(p(text), [c, note]);
+      } else if (what < 0.5) {
+        if (await isLocal(c, note)) continue;
+        for (const text of await texts(c, note)) deleted.add(text);
+        await c.db.noteHistory.clearSessions(note);
+        await delay(3);
+      } else if (what < 0.6 && (await c.db.notes.note(note))) {
+        const toLocal = !(await isLocal(c, note));
+        await c.db.notes.localOnly(toLocal, note);
+        if (!toLocal)
+          for (const [text, [by, of]] of secret)
+            if (by === c && of === note) secret.delete(text);
+      } else {
+        await c.sync.run();
+        const there = new Set((await inFolder(folder)).map((v) => v.data));
+        for (const text of secret.keys()) expect(there).not.toContain(text);
+      }
+    }
+    for (const c of all)
+      for (const note of notes)
+        if (await isLocal(c, note)) await c.db.notes.localOnly(false, note);
+    for (let round = 0; round < 3; round++) await runAll(...all);
+    for (const c of all) expect(await c.sync.run()).toMatchObject(settled);
+    for (const note of notes) {
+      const has = await Promise.all(all.map((c) => texts(c, note)));
+      expect(has[1].sort()).toEqual(has[0].sort());
+      expect(has[2].sort()).toEqual(has[0]);
+      for (const text of has[0]) expect(deleted).not.toContain(text);
+    }
+  }
+);

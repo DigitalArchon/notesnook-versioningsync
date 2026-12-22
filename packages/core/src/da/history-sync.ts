@@ -23,7 +23,12 @@ import { logger } from "../logger.js";
 import { ContentType, HistorySession, SessionContentItem } from "../types.js";
 import { isCipher } from "../utils/crypto.js";
 import { makeSessionContentId } from "../utils/id.js";
-import { HISTORY_DELETED } from "./history-events.js";
+import {
+  recordHistoryDeletions,
+  recordedHistoryDeletions
+} from "./history-deletions.js";
+import { noteOf } from "./history-events.js";
+import { deviceOfSession, globalVersionId, FROM } from "./history-ids.js";
 import {
   IncompletePackError,
   Marker,
@@ -37,7 +42,6 @@ import {
 } from "./history-pack.js";
 import { isReceivedSession } from "./received-history.js";
 
-const FROM = "_from-";
 const MAX_PACK_VERSIONS = 200;
 const MAX_PACK_BYTES = 2 * 1024 * 1024;
 
@@ -85,6 +89,12 @@ type State = {
   /** Withdrawals only last while their author's pack is present. */
   withdrawn?: string[];
   peerWithdrawals?: Record<string, string[]>;
+  /** A withdrawal has ended: what it kept out of packs already read is wanted. */
+  readAgain?: boolean;
+  /** Notes that were local-only or deleted here when a pack was read. */
+  skipped?: Record<string, string[]>;
+  /** Received versions in others' packs, with their revisions: once is enough. */
+  held?: Record<string, Record<string, number>>;
   published: Record<string, number>;
   packs: { name: string; keyId: string; ids: string[]; hasMarkers?: true }[];
   /** Which markers this computer's marker pack has. */
@@ -94,12 +104,6 @@ type State = {
   markers: Marker[];
   names: Record<string, string>;
 };
-
-/** The computer a version was made on, if it came from another of the user's. */
-export function deviceOfSession(sessionId: string) {
-  const i = sessionId.indexOf(FROM);
-  return i < 0 ? undefined : sessionId.slice(i + FROM.length).split("-")[0];
-}
 
 /**
  * Version history kept the same on the user's computers. Each writes its
@@ -114,8 +118,9 @@ export function deviceOfSession(sessionId: string) {
 export class HistorySync {
   private readonly logger = logger.scope("HistorySync");
   private readonly mutex = new Mutex();
-  private readonly subscription;
   private stopped = false;
+  /** How many of the recorded deletions this run has taken up. */
+  private recorded = 0;
   private userId?: string;
   private readonly cancelled = new Error("History sync stopped.");
 
@@ -135,16 +140,12 @@ export class HistorySync {
       throw new Error(
         "A computer's ID is 8 to 32 lowercase letters and digits."
       );
-    this.subscription = db.eventManager.subscribe(
-      HISTORY_DELETED,
-      (deleted: { noteIds?: string[]; sessionId?: string }) =>
-        this.onDeleted(deleted)
-    );
+    recordHistoryDeletions(db, device.id);
   }
 
+  /** Deletions go on being recorded: see history-deletions. */
   stop() {
     this.stopped = true;
-    this.subscription.unsubscribe();
     this.transport.stop?.();
   }
 
@@ -169,6 +170,9 @@ export class HistorySync {
         );
 
         const state = await this.load();
+        const deleted = await recordedHistoryDeletions(this.db);
+        addMarkers(state.markers, deleted);
+        this.recorded = deleted.length;
         await this.check();
         const pulled = await this.pull(state, account, keys);
         await this.check();
@@ -214,47 +218,16 @@ export class HistorySync {
 
   private async save(state: State) {
     await this.check();
-    return this.db.kv().write("daHistorySync", state);
+    await this.db.transaction(async (tx) => {
+      await tx.kv().write("daHistorySync", state);
+      if (!this.recorded) return;
+      const all = (await tx.kv().read("daHistoryDeletions")) || [];
+      await tx.kv().write("daHistoryDeletions", all.slice(this.recorded));
+    });
+    this.recorded = 0;
   }
 
-  private onDeleted(deleted: { noteIds?: string[]; sessionId?: string }) {
-    const at = Date.now();
-    return this.mutex
-      .runExclusive(async () => {
-        if (this.stopped) return;
-        this.userId ??= (await this.db.user.getUser())?.id;
-        if (!this.userId) return;
-        const state = await this.load();
-        const ids =
-          deleted.noteIds ||
-          (deleted.sessionId ? [noteOf(deleted.sessionId)] : []);
-        const local = await excludedNotes(this.db, ids, false);
-        const markers: Marker[] = ids
-          .filter((id) => !local.has(id))
-          .map((noteId) =>
-            deleted.sessionId
-              ? { version: this.globalId(deleted.sessionId), at }
-              : { noteId, at }
-          );
-        if (!markers.length) return;
-        addMarkers(state.markers, markers);
-        await this.save(state);
-      })
-      .catch((e) => {
-        if (e !== this.cancelled)
-          this.logger.error(e, "Couldn't note a deletion");
-      });
-  }
-
-  /**
-   * A version's ID on every computer but the one that made it. There, it is
-   * upstream's <note>_<time>, which two computers could both have.
-   */
-  private globalId(rowId: string) {
-    if (isReceivedSession(rowId) || deviceOfSession(rowId)) return rowId;
-    const i = rowId.lastIndexOf("_");
-    return `${rowId.slice(0, i)}${FROM}${this.device.id}-${rowId.slice(i + 1)}`;
-  }
+  private globalId = (rowId: string) => globalVersionId(rowId, this.device.id);
 
   private rowId(globalId: string) {
     return globalId.replace(`${FROM}${this.device.id}-`, "_");
@@ -266,10 +239,20 @@ export class HistorySync {
     await this.check();
     const present = new Set(listed.map((p) => `${p.device}/${p.name}`));
     const peers = (state.peerWithdrawals ??= {});
-    for (const path of Object.keys(state.read)) {
-      if (present.has(path)) continue;
+    const skipped = (state.skipped ??= {});
+    const held = (state.held ??= {});
+    const before = new Set(Object.values(peers).flat());
+    for (const known of [state.read, peers, skipped, held])
+      for (const path of Object.keys(known))
+        if (!present.has(path)) delete known[path];
+    if (state.readAgain) state.read = {};
+    delete state.readAgain;
+    // a note skipped in a pack may be back by now, as ordinary sync and this
+    // one arrive in any order
+    for (const [path, ids] of Object.entries(skipped)) {
+      if ((await excludedNotes(this.db, ids)).size === ids.length) continue;
+      delete skipped[path];
       delete state.read[path];
-      delete peers[path];
     }
     // A folder change, switching to Tor, or a lost pack invalidates the
     // publication record. Only reconcile after a successful listing.
@@ -322,6 +305,16 @@ export class HistorySync {
         else {
           state.read[path] =
             pack.access?.length && !this.shared ? true : "complete";
+          const left = await excludedNotes(
+            this.db,
+            versions.map((v) => v.noteId)
+          );
+          if (left.size) skipped[path] = [...left];
+          const received = versions.filter((v) => isReceivedSession(v.id));
+          if (received.length)
+            held[path] = Object.fromEntries(
+              received.map((v) => [v.id, v.revision || 0])
+            );
           state.names[device] = pack.device.name;
         }
       } catch (e) {
@@ -335,6 +328,8 @@ export class HistorySync {
       }
     }
 
+    const after = new Set(Object.values(peers).flat());
+    if ([...before].some((id) => !after.has(id))) state.readAgain = true;
     await this.save(state);
     return result;
   }
@@ -509,9 +504,11 @@ export class HistorySync {
     const rows = await this.db
       .sql()
       .selectFrom("notehistory")
-      .select(["id", "noteId", "dateModified"])
+      .select(["id", "noteId", "dateModified", "locked"])
       .execute();
-    const revisions = (await this.db.kv().read("daHistoryRevisions")) || {};
+    const revisions = await this.revisions(rows.map((row) => row.id));
+    // the vault's promise holds in the packs too, whoever locked the note
+    const locked = await this.allLockedNotes();
     const parents = await this.db
       .sql()
       .selectFrom("notes")
@@ -530,16 +527,30 @@ export class HistorySync {
       ...state.packs.flatMap((pack) => pack.ids.map(noteOf)),
       ...Object.keys(state.published).map(noteOf)
     ]);
+    // one deleted for good stays withdrawn: the others may not have heard yet
     const withdrawn = parents
-      .filter((parent) => parent.localOnly && known.has(parent.id))
+      .filter((parent) =>
+        parent.localOnly
+          ? known.has(parent.id)
+          : state.withdrawn?.includes(parent.id)
+      )
       .map((parent) => parent.id)
       .sort();
+    const elsewhere = new Map<string, number>();
+    for (const pack of Object.values(state.held || {}))
+      for (const [id, revision] of Object.entries(pack))
+        elsewhere.set(id, Math.max(revision, elsewhere.get(id) ?? 0));
+    const isElsewhere = (id: string) =>
+      !(id in state.published) &&
+      (elsewhere.get(id) ?? -1) >= (revisions[id]?.revision || 0);
     const current = new Map(
       rows
         .filter(
           (row) =>
             !excluded.has(row.noteId as string) &&
-            (!deviceOfSession(row.id) || revisions[row.id]?.local)
+            (!deviceOfSession(row.id) || revisions[row.id]?.local) &&
+            (row.locked || !locked.has(row.noteId as string)) &&
+            !isElsewhere(row.id)
         )
         .map((row) => [row.id, row.dateModified as number])
     );
@@ -563,7 +574,11 @@ export class HistorySync {
       return (
         (pack.keyId && pack.keyId !== key.id) ||
         pack.ids.some(
-          (id) => excluded.has(noteOf(id)) || isGone(id) || freshIds.has(id)
+          (id) =>
+            excluded.has(noteOf(id)) ||
+            isGone(id) ||
+            freshIds.has(id) ||
+            (locked.has(noteOf(id)) && !current.has(id))
         ) ||
         live < pack.ids.length / 2 ||
         (fresh.length > 0 && live < MAX_PACK_VERSIONS / 2)
@@ -672,6 +687,33 @@ export class HistorySync {
     return fresh.length;
   }
 
+  private async allLockedNotes() {
+    const rows = await this.db
+      .sql()
+      .selectFrom("content")
+      .where("locked", "==", true)
+      .select("noteId")
+      .execute();
+    return new Set(rows.map((row) => row.noteId as string));
+  }
+
+  /** The revisions of the versions there are. Those of others are let go of. */
+  private async revisions(ids: string[]) {
+    const revisions = (await this.db.kv().read("daHistoryRevisions")) || {};
+    const there = new Set(ids);
+    const gone = Object.keys(revisions).filter((id) => !there.has(id));
+    if (!gone.length) return revisions;
+    await this.db.transaction(async (tx) => {
+      const latest = (await tx.kv().read("daHistoryRevisions")) || {};
+      for (const id of gone) {
+        delete latest[id];
+        delete revisions[id];
+      }
+      await tx.kv().write("daHistoryRevisions", latest);
+    });
+    return revisions;
+  }
+
   private async readVersions(
     ids: string[],
     revisions: Record<string, { revision: number }>
@@ -704,11 +746,8 @@ export class HistorySync {
   }
 }
 
-async function excludedNotes(
-  db: Database,
-  ids: string[],
-  includeDeleted = true
-) {
+/** Notes with no part in history sync: local-only ones, and deleted ones. */
+async function excludedNotes(db: Database, ids: string[]) {
   const excluded = new Set<string>();
   for (const batch of chunks([...new Set(ids)], 100)) {
     const notes = await db
@@ -716,9 +755,7 @@ async function excludedNotes(
       .selectFrom("notes")
       .where("id", "in", batch)
       .where((eb) =>
-        includeDeleted
-          ? eb.or([eb("localOnly", "==", true), eb("deleted", "==", true)])
-          : eb("localOnly", "==", true)
+        eb.or([eb("localOnly", "==", true), eb("deleted", "==", true)])
       )
       .select("id")
       .execute();
@@ -726,8 +763,6 @@ async function excludedNotes(
   }
   return excluded;
 }
-
-const noteOf = (rowId: string) => rowId.split("_")[0];
 
 const withoutDevice = (id: string) => id.replace(/_from-[a-z0-9]+-/, "_");
 

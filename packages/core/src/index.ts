@@ -45,9 +45,13 @@ export { VAULT_ERRORS } from "./api/vault.js";
 export type { SyncOptions } from "./api/sync/index.js";
 export { sanitizeTag } from "./collections/tags.js";
 export { isReceivedSession } from "./da/received-history.js";
+export { deviceOfSession } from "./da/history-ids.js";
+export {
+  recordHistoryDeletions,
+  stopRecordingHistoryDeletions
+} from "./da/history-deletions.js";
 export {
   HistorySync,
-  deviceOfSession,
   type HistorySyncDevice,
   type HistorySyncResult,
   type HistoryTransport

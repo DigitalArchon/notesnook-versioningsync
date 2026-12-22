@@ -22,7 +22,9 @@ import {
   DatabaseUpdatedEvent,
   HistorySync,
   HistorySyncResult,
-  HistoryTransport
+  HistoryTransport,
+  recordHistoryDeletions,
+  stopRecordingHistoryDeletions
 } from "@notesnook/core";
 import { create } from "zustand";
 import { db } from "../common/db";
@@ -136,11 +138,11 @@ function restart() {
   });
 
   const { computer, folder, through } = getState();
-  const isOn =
-    signedIn &&
-    deviceSyncEnabled() &&
-    useDAFeatures.getState().syncHistory &&
-    !!computer;
+  const isChosen = useDAFeatures.getState().syncHistory && !!computer;
+  // also while it is paused: the others hear of it later
+  if (isChosen) recordHistoryDeletions(db, computer.id);
+  else stopRecordingHistoryDeletions(db);
+  const isOn = signedIn && deviceSyncEnabled() && isChosen;
   followTor(isOn && through === "tor" ? computer : undefined, syncHistoryNow);
   if (!isOn || (through === "folder" && !folder)) return;
   sync = new HistorySync(
