@@ -77,7 +77,7 @@ run() {  # phase out-dir [podman options]
     podman run --rm --pull=never "$@" \
         -v "$WORK/src.tar:/src.tar:ro,Z" -v "$CACHE:/cache:z" -v "$out:/out:Z" \
         -e SOURCE_DATE_EPOCH="$EPOCH" -e VERSION="$VERSION" -e COMMIT="$COMMIT" "$TAG" \
-        bash -c 'tar -xOf /src.tar packaging/appimage/build.sh > /tmp/build.sh && bash /tmp/build.sh "$1"' _ "$phase"
+        bash -c 'tar -xOf /src.tar packaging/appimage/build.sh > /tmp/build.sh && ${ON:-} bash /tmp/build.sh "$1"' _ "$phase"
 }
 DIST="$(mkdir -p "${DIST:-dist}" && cd "${DIST:-dist}" && pwd)"
 
@@ -89,10 +89,11 @@ case "$mode" in
     build)
         run build "$DIST" --network=none ;;
     check)
-        # one after the other, as each needs several GB of memory; the second with fewer CPUs
-        # (work finishes in another order) and another machine name
+        # one after the other, as each needs several GB of memory; the second on two CPUs (work
+        # finishes in another order; taskset, as rootless Podman often can't limit them) and
+        # under another machine name
         run build "$WORK/a" --network=none
-        run build "$WORK/b" --network=none --cpuset-cpus=0-1 --hostname=another-machine
+        run build "$WORK/b" --network=none -e ON="taskset -c 0,1" --hostname=another-machine
         a="$(cut -d' ' -f1 "$WORK"/a/*.sha256)"; b="$(cut -d' ' -f1 "$WORK"/b/*.sha256)"
         if [ "$a" = "$b" ] && cmp -s "$WORK"/a/*.zsync "$WORK"/b/*.zsync; then
             cp "$WORK"/a/* "$DIST"/
