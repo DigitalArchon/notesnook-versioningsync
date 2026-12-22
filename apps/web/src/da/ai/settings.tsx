@@ -157,7 +157,7 @@ export const AIToolsSettings: SettingsGroup = {
           type: "button",
           title: "Add an AI tool…",
           variant: "secondary",
-          action: () => AddAIToolDialog.show({})
+          action: () => void AddAIToolDialog.show({})
         },
         { type: "custom", component: Tools }
       ]
@@ -229,7 +229,7 @@ export const AIToolsSettings: SettingsGroup = {
           type: "button",
           title: "Show",
           variant: "secondary",
-          action: () => AILogDialog.show({})
+          action: () => void AILogDialog.show({})
         }
       ]
     },

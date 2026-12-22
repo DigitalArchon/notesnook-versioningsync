@@ -55,7 +55,7 @@ export const ShowCodeDialog = DialogManager.register(function ShowCodeDialog({
       isOpen={true}
       width={460}
       title="Add a computer"
-      description="On the other computer, choose Tor here too, then Enter a code. Both have to be on, and signed in to the same account."
+      description="On the other computer, open DA Config, choose Tor there too, and press Enter a code. Both have to be on, and signed in to the same account."
       onClose={cancel}
       negativeButton={{ text: "Cancel", onClick: cancel }}
     >

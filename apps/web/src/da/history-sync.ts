@@ -165,7 +165,7 @@ export function setThrough(through: Through) {
 
 export function renameComputer(name: string) {
   const { computer } = getState();
-  if (!computer || !name.trim()) return;
+  if (!computer || !name.trim() || name.trim() === computer.name) return;
   const renamed = { ...computer, name: name.trim() };
   Config.set(COMPUTER, renamed);
   setState({ computer: renamed });

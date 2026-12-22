@@ -194,8 +194,8 @@ function inline(text: string): string {
     .replace(/(?<![\w*])\*(?=\S)([^*]+?)(?<=\S)\*(?![\w*])/g, "<em>$1</em>")
     .replace(/(?<![\w_])_(?=\S)([^_]+?)(?<=\S)_(?![\w_])/g, "<em>$1</em>")
     .replace(/~~(?=\S)(.+?)(?<=\S)~~/g, "<s>$1</s>");
-  // eslint-disable-next-line no-control-regex
   return html.replace(
+    // eslint-disable-next-line no-control-regex
     /\u0000(\d+)\u0000/g,
     (_, i) => `<code>${escape(code[+i])}</code>`
   );

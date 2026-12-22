@@ -95,7 +95,7 @@ export const ApprovalDialog = DialogManager.register(function ApprovalDialog({
     >
       {change.kind !== "create" && (
         <Text as="div" variant="subBody" sx={{ mb: 1 }}>
-          What is there now stays in the note's version history.
+          What is there now stays in the note&apos;s version history.
         </Text>
       )}
       <Box

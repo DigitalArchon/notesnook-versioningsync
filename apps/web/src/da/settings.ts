@@ -180,8 +180,17 @@ export const DAConfigSettings: SettingsGroup[] = [
         key: "da-computer-name",
         title: "This computer's name",
         description: "Shown beside its versions on your other computers.",
-        isHidden: () => !useDAFeatures.getState().syncHistory,
-        onStateChange: (listener) => useDAFeatures.subscribe(listener),
+        // the box keeps what it is first shown with, so not before that is known
+        isHidden: () =>
+          !useDAFeatures.getState().syncHistory ||
+          !useHistorySync.getState().computer,
+        onStateChange: (listener) => {
+          const stop = [
+            useDAFeatures.subscribe(listener),
+            useHistorySync.subscribe(listener)
+          ];
+          return () => stop.forEach((unsubscribe) => unsubscribe());
+        },
         components: [
           {
             type: "input",

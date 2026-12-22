@@ -96,13 +96,13 @@ export const TorSettings: Setting[] = [
         type: "button",
         title: "Show a code…",
         variant: "secondary",
-        action: () => ShowCodeDialog.show({})
+        action: () => void ShowCodeDialog.show({})
       },
       {
         type: "button",
         title: "Enter a code…",
         variant: "secondary",
-        action: () => EnterCodeDialog.show({})
+        action: () => void EnterCodeDialog.show({})
       },
       { type: "custom", component: Computers }
     ]
