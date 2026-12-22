@@ -490,7 +490,9 @@ export async function logout() {
 
   if (result.checks?.backup) {
     try {
-      await createBackup({ mode: "partial" });
+      // it tells of a failure by its result
+      if (!(await createBackup({ mode: "partial" })))
+        throw new Error("The backup wasn't made.");
     } catch (e) {
       logger.error(e, "Failed to take backup before logout");
       if (

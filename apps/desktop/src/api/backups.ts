@@ -88,10 +88,12 @@ export const backupsRouter = t.router({
     .input(z.object({ id: z.string() }))
     .mutation(({ input }) => {
       const stream = getStreamOrThrow(input.id, "close");
-      return new Promise<void>((resolve) => {
-        stream.end(() => {
+      return new Promise<void>((resolve, reject) => {
+        // the callback gets the error of a file that couldn't be finished
+        stream.end((error?: Error | null) => {
           activeStreams.delete(input.id);
-          resolve();
+          if (error) reject(error);
+          else resolve();
         });
       });
     })
