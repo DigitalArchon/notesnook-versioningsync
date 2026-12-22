@@ -17,7 +17,7 @@ You should have received a copy of the GNU General Public License
 along with this program.  If not, see <http://www.gnu.org/licenses/>.
 */
 
-import { nativeTheme } from "electron";
+import type { NativeTheme } from "electron";
 import { JSONStorage } from "./json-storage";
 import { z } from "zod";
 import { autoUpdater } from "electron-updater";
@@ -44,7 +44,8 @@ export const config = {
   privacyMode: false,
   isSpellCheckerEnabled: true,
   zoomFactor: 1,
-  theme: nativeTheme.themeSource,
+  // DA fork: dark until the user chooses, as in the web app's theme store
+  theme: <NativeTheme["themeSource"]>"dark",
   automaticUpdates: true,
   proxyRules: "",
   customDns: true,
@@ -52,9 +53,8 @@ export const config = {
     ? "beta"
     : "stable",
 
-  backgroundColor: nativeTheme.themeSource === "dark" ? "#0f0f0f" : "#ffffff",
-  windowControlsIconColor:
-    nativeTheme.themeSource === "dark" ? "#ffffff" : "#000000",
+  backgroundColor: "#0f0f0f",
+  windowControlsIconColor: "#ffffff",
   backupDirectory: PATHS.backupsDirectory,
   appLanguage: ""
 };

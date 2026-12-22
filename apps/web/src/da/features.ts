@@ -21,13 +21,14 @@ import { create } from "zustand";
 import Config from "../utils/config";
 
 /**
- * The switches in DA Config. Each is off until the user turns it on, and with
- * all of them off the app looks and works as Notesnook does: code that acts on
- * a switch does nothing, and changes nothing on screen, while it is off.
+ * The switches in DA Config. What only changes how lists look is on from the
+ * start, everything else is off until the user turns it on. With all of them
+ * off the app works as Notesnook does: code that acts on a switch does nothing,
+ * and changes nothing on screen, while it is off.
  */
 const DEFAULTS = {
-  clearLists: false,
-  clearSearch: false,
+  clearLists: true,
+  clearSearch: true,
   fullerHistory: false,
   syncHistory: false,
   syncAIAccess: false,
@@ -48,5 +49,6 @@ export function setDAFeature<K extends keyof DAFeatures>(
   value: DAFeatures[K]
 ) {
   useDAFeatures.setState({ [key]: value } as Pick<DAFeatures, K>);
-  Config.set(STORAGE_KEY, useDAFeatures.getState());
+  // only what the user chose, so that the rest goes on following the defaults
+  Config.set(STORAGE_KEY, { ...Config.get(STORAGE_KEY, {}), [key]: value });
 }

@@ -99,8 +99,9 @@ export const DAConfigSettings: SettingsGroup[] = [
         key: "da-features-notice",
         title: "Everything here is optional",
         description:
-          "Each feature is off until you turn it on. With every switch off, " +
-          "the app works as Notesnook does.",
+          "Clearer lists and search results are on from the start. The others " +
+          "are off until you turn them on. With every switch off, the app " +
+          "works as Notesnook does.",
         components: []
       },
       feature(

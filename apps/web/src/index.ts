@@ -28,7 +28,7 @@ import Config from "./utils/config";
 import { initLocale } from "./common/locale";
 
 const colorScheme = JSON.parse(
-  window.localStorage.getItem("colorScheme") || '"light"'
+  window.localStorage.getItem("colorScheme") || '"dark"'
 );
 const root = document.querySelector("html");
 if (root) root.setAttribute("data-theme", colorScheme);

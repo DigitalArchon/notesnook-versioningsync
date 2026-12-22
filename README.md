@@ -3,11 +3,13 @@
 > supported by Streetwriters, the makers of Notesnook. Please report problems with it
 > [here](https://github.com/DigitalArchon/notesnook-versioningsync/issues), not to them.
 >
-> It adds optional features to the Linux desktop app, each switched on in **Settings > DA Config**:
+> It adds optional features to the Linux desktop app, each with a switch in **Settings > DA Config**.
+> The first two are on from the start, the others are off until you turn them on:
 >
 > - **Clearer lists:** large bold titles that wrap, a two-line preview, and a line between items;
 > - **Clearer search results:** each note on its own, its matches indented under a large title;
-> - **Fuller version history:** also keeps versions of edits made on your phone and other devices;
+> - **Fuller version history:** also keeps versions of edits made on your phone and other devices, one
+>   for every five minutes of editing;
 > - **Version history synced between your computers,** encrypted, never through Notesnook's server:
 >   either through any folder you share between them (DA Drive, Syncthing, Dropbox, a network share),
 >   or directly from one to the other through Tor, with nothing else to install or set up;
@@ -20,11 +22,13 @@
 > - it is an app of its own, **Notesnook DA**, with its own data folder, so you can use it beside the
 >   official app ([how to bring your notes over](packaging/README.md#beside-the-official-app));
 > - it never updates itself: new versions are new AppImages, from this repository's releases;
+> - it starts in dark mode, until you choose otherwise;
 > - theme updates are only looked for in the theme store, and applied only when you choose;
 > - signed out, it doesn't check the connection with Notesnook's server;
 > - installing a theme doesn't send your user ID;
 > - a new vault password goes to all locked notes at once or to none, and is the one used from then on;
 > - logging out asks first when the backup you chose to make has failed;
+> - restoring a version gives the text you were shown, even if another computer has changed it since;
 > - every unsaved edit in a very large note is marked as one, and saved when you close its tab;
 > - spell-check dictionaries are fetched over HTTPS, from Notesnook's server and never from Google.
 >

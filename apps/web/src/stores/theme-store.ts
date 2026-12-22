@@ -32,7 +32,9 @@ import { IS_DA_FORK } from "../da/fork";
 
 type ColorScheme = "dark" | "light";
 class ThemeStore extends BaseStore<ThemeStore> {
-  colorScheme: "dark" | "light" = Config.get("colorScheme", "light");
+  // DA fork: dark until the user chooses (also in index.ts, and in the desktop
+  // app's config for its window)
+  colorScheme: "dark" | "light" = Config.get("colorScheme", "dark");
   darkTheme = getTheme("dark");
   lightTheme = getTheme("light");
   followSystemTheme = Config.get("followSystemTheme", false);
