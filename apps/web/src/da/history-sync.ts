@@ -29,7 +29,7 @@ import { db } from "../common/db";
 import { desktop } from "../common/desktop-bridge";
 import Config from "../utils/config";
 import { logger } from "../utils/logger";
-import { sharedAccessRecords } from "./ai/access";
+import { sharedAccessRecords, useAIAccess } from "./ai/access";
 import { useDAFeatures } from "./features";
 import { followTor } from "./tor/peers";
 
@@ -85,6 +85,10 @@ export async function initHistorySync() {
       now.syncAIAccess !== before.syncAIAccess
     )
       restart();
+  });
+  useAIAccess.subscribe((now, before) => {
+    if (now.access !== before.access && useDAFeatures.getState().syncAIAccess)
+      schedule(AFTER_A_CHANGE);
   });
   db.eventManager.subscribe(
     EVENTS.databaseUpdated,
