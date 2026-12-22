@@ -22,11 +22,18 @@ import { Socket, connect } from "net";
 const MAX_MESSAGE = 16 * 1024 * 1024;
 const MAX_BYTES = 128 * 1024 * 1024;
 const FRAME_LIMIT = 180_000; // Tor can be slow
+// mostly it takes seconds; when it doesn't, another way there is quicker than more waiting
+const TO_REACH_IT = 60_000;
 
 /** Something the user can read about why another computer couldn't be used. */
 export class WireError extends Error {}
-/** It couldn't be reached at all: `isUnknown` when Tor didn't find it. */
-export class Unreachable extends WireError {
+/** The connection went, which can be Tor's doing: another may well work. */
+export class Broken extends WireError {}
+/**
+ * There was no connection at all. `isUnknown` when what Tor knows of it may be
+ * out of date, and is better forgotten before the next try.
+ */
+export class Unreachable extends Broken {
   constructor(message: string, readonly isUnknown: boolean) {
     super(message);
   }
@@ -138,7 +145,7 @@ export class Wire {
   private within(until: number, start: (done: () => void) => void) {
     return new Promise<void>((resolve, reject) => {
       const timer = setTimeout(() => {
-        reject(new WireError("The other computer stopped answering."));
+        reject(new Broken("The other computer stopped answering."));
         this.socket.destroy();
       }, Math.max(0, until - Date.now()));
       start(() => {
@@ -149,10 +156,11 @@ export class Wire {
   }
 }
 
-const closed = () => new WireError("The other computer closed the connection.");
+const closed = () => new Broken("The other computer closed the connection.");
 
 // Why tor couldn't reach an onion: its own SOCKS answers (ExtendedErrors)
 const NOT_FOUND = "It isn't on, or Notesnook DA isn't running on it.";
+const JUST_NOW = "Tor couldn't reach it just now.";
 const NOT_ALLOWED =
   "It doesn't know this computer yet, or it was removed there.";
 const WHY: Record<number, string> = {
@@ -180,10 +188,10 @@ export async function connectTo(socks: string, address: string, port: number) {
         Buffer.from([port >> 8, port & 255])
       ])
     );
-    const [, status, , kind] = await wire.read(4, Date.now() + 120_000);
+    const [, status, , kind] = await wire.read(4, Date.now() + TO_REACH_IT);
     if (status)
       throw new Unreachable(
-        WHY[status] || "Tor couldn't reach it just now.",
+        WHY[status] || JUST_NOW,
         WHY[status] === NOT_FOUND || WHY[status] === NOT_ALLOWED
       );
     const length =
@@ -192,6 +200,7 @@ export async function connectTo(socks: string, address: string, port: number) {
     return wire;
   } catch (e) {
     socket.destroy();
-    throw e;
+    if (!(e instanceof Broken) || e instanceof Unreachable) throw e;
+    throw new Unreachable(JUST_NOW, true); // it was tor that didn't answer
   }
 }

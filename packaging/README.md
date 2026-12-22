@@ -34,6 +34,25 @@ What makes it so:
   dependency can't be applied. This build allows only the three known not to matter to the app
   ([`appimage/build.sh`](appimage/build.sh) says why), and stops at any other.
 
+## Tor
+
+The AppImage brings its own copy of Tor, for syncing version history directly between your computers.
+It runs only while that is chosen in DA Config and you have added another computer (or are adding one),
+and ends with the app. It is never used for anything else.
+
+It isn't built here. It is the Tor Project's own Ubuntu package, with the Ubuntu 22.04 libraries it
+needs, unpacked as they are; [`appimage/pins.sh`](appimage/pins.sh) has their versions and SHA-256
+hashes. `appimage/check-tor-debs.sh` checks those hashes against the package lists that the Tor Project
+and Ubuntu sign. Their licences are in the AppImage, under `usr/share/licenses/tor`.
+
+To use another Tor, start the AppImage with `NOTESNOOK_DA_TOR` set to its path.
+
+## AI tools
+
+With "Local access for AI tools" switched on in DA Config, the app writes a small script,
+`~/.local/bin/notesnook-da-mcp`, for AI tools to start. It runs this AppImage with `--mcp`, which opens
+no window: it only passes the tool's requests to the running app, which decides what is allowed.
+
 ## Beside the official app
 
 This is an app of its own, **Notesnook DA**, so you can keep the official app and compare the two, both

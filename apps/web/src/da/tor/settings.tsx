@@ -53,7 +53,8 @@ export const TorSettings: Setting[] = [
     description:
       "Through a folder works even when they are never on together. Through " +
       "Tor needs no folder and no cloud: your computers connect to each " +
-      "other directly, whenever two are on, and nobody can see that they do.",
+      "other directly, whenever two are on. Your network can tell that you " +
+      "use Tor, but not what for.",
     onStateChange,
     isHidden: isOff,
     components: [

@@ -8,8 +8,9 @@
 > - **Clearer lists:** large bold titles that wrap, a two-line preview, and a line between items;
 > - **Clearer search results:** each note on its own, its matches indented under a large title;
 > - **Fuller version history:** also keeps versions of edits made on your phone and other devices;
-> - **Version history synced between your computers,** encrypted, through any folder you share
->   between them (DA Drive, Syncthing, Dropbox, a network share), never through Notesnook's server;
+> - **Version history synced between your computers,** encrypted, never through Notesnook's server:
+>   either through any folder you share between them (DA Drive, Syncthing, Dropbox, a network share),
+>   or directly from one to the other through Tor, with nothing else to install or set up;
 > - **Local access for AI tools (MCP):** Claude Code, Jan, LM Studio, Cherry Studio, Open WebUI and
 >   others can work with the notes you choose, down to single ones, and no others. You are asked
 >   before each change, and every change can be undone. The app itself has no AI in it.

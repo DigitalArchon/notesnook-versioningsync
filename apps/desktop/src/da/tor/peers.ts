@@ -38,7 +38,7 @@ import {
   sign
 } from "./pairing";
 import { Tor, TorState } from "./process";
-import { Unreachable, Wire, WireError, connectTo } from "./wire";
+import { Broken, Unreachable, Wire, WireError, connectTo } from "./wire";
 
 const VERSION = 1;
 const SYNC_PORT = 7301;
@@ -286,11 +286,11 @@ export class Peers extends EventEmitter {
           this.drop(wire);
         }
       } catch (e) {
-        if (!(e instanceof Unreachable)) throw e;
+        if (!(e instanceof Broken)) throw e;
         if (Date.now() > until) {
           if (!this.isNeeded()) this.tor.stop();
           throw new Error(
-            "No computer is waiting with this code. Check that it still shows it, and that it says it is ready."
+            "The other computer couldn't be found. Check that it still shows this code, and that it says it is ready."
           );
         }
         await new Promise((resolve) => setTimeout(resolve, 10_000));
