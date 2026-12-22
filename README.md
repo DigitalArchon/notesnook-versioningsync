@@ -1,3 +1,20 @@
+> [!IMPORTANT]
+> **This is an unofficial fork of Notesnook, made by Digital Archon.** It is not made, endorsed or
+> supported by Streetwriters, the makers of Notesnook. Please report problems with it
+> [here](https://github.com/DigitalArchon/notesnook-versioningsync/issues), not to them.
+>
+> It adds optional features to the Linux desktop app, each switched on in **Settings > DA Config**.
+> With every switch off it works as Notesnook does, except that:
+>
+> - it never updates itself: new versions are new AppImages, from this repository's releases;
+> - theme updates are only looked for in the theme store, and applied only when you choose;
+> - signed out, it doesn't check the connection with Notesnook's server;
+> - installing a theme doesn't send your user ID;
+> - spell-check dictionaries are fetched over HTTPS, from Notesnook's server and never from Google.
+>
+> It is released only as an AppImage, whose build anyone can
+> [reproduce and check](packaging/README.md). Everything below is Notesnook's own README.
+
 <p align="center">
 <img style="align:center;" src="./resources/icon.png" alt="Notesnook Logo" width="100" />
 </p>

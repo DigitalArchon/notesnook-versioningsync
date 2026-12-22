@@ -45,5 +45,5 @@ Or start Notesnook without it. This is remembered on this computer."
     fi || exit 1
     mkdir -p "$(dirname "$ACCEPTED")" && : > "$ACCEPTED"
 fi
-echo "Notesnook: starting without Chromium's sandbox, as chosen before (delete $ACCEPTED to be asked again)" >&2
+echo "Notesnook: starting without Chromium's sandbox, as you chose (delete $ACCEPTED to be asked again)" >&2
 exec "$APP" --no-sandbox "$@"
