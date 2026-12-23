@@ -30,70 +30,90 @@ type Waiting = {
   timer: NodeJS.Timeout;
 };
 
-let worker: UtilityProcess | undefined;
-let waiting = new Map<number, Waiting>();
-let nextId = 1;
+// Each backup has its own disposable process. Stopping history sync must not
+// affect it, nor should a stalled backup hold up a different operation.
+export function createFolderWorker() {
+  let worker: UtilityProcess | undefined;
+  let waiting = new Map<number, Waiting>();
+  let nextId = 1;
 
-function start() {
-  if (worker) return worker;
-  const started = utilityProcess.fork(
-    path.join(__dirname, "folder-worker.js"),
-    [],
-    { serviceName: "Notesnook DA folder", stdio: "ignore" }
-  );
-  started.on("message", ({ id, result, error }) => {
-    const call = waiting.get(id);
-    if (!call) return;
-    waiting.delete(id);
-    clearTimeout(call.timer);
-    if (error) call.reject(new Error(describe(error)));
-    else call.resolve(result);
-  });
-  started.on("exit", () => {
-    if (worker === started) letGo("The folder couldn't be read.");
-  });
-  worker = started;
-  return started;
-}
-
-/**
- * Gives up on the process: it is killed, but not waited for, as one stuck on a
- * dead share may never end. Whatever it still answers is ignored, and the next
- * call gets a new one.
- */
-function letGo(reason: string) {
-  const [old, calls] = [worker, waiting];
-  worker = undefined;
-  waiting = new Map();
-  old?.removeAllListeners();
-  old?.kill();
-  for (const { reject, timer } of calls.values()) {
-    clearTimeout(timer);
-    reject(new Error(reason));
-  }
-}
-
-export function cancelFolderCalls(run: string) {
-  // All history I/O for the active sync runs on this disposable worker.
-  for (const call of waiting.values()) {
-    if (call.run === run) return letGo("History sync stopped.");
-  }
-}
-
-export function folderCall<T>(
-  operation: string,
-  input: { run: string } & Record<string, unknown>
-): Promise<T> {
-  return new Promise<T>((resolve, reject) => {
-    const id = nextId++;
-    const timer = setTimeout(
-      () => letGo("The folder isn't answering. It is tried again later."),
-      LIMIT
+  function start() {
+    if (worker) return worker;
+    const started = utilityProcess.fork(
+      path.join(__dirname, "folder-worker.js"),
+      [],
+      { serviceName: "Notesnook DA folder", stdio: "ignore" }
     );
-    waiting.set(id, { run: input.run, resolve, reject, timer });
-    start().postMessage({ id, operation, input });
-  });
+    started.on("message", ({ id, result, error }) => {
+      const call = waiting.get(id);
+      if (!call) return;
+      waiting.delete(id);
+      clearTimeout(call.timer);
+      if (error) call.reject(new Error(describe(error)));
+      else call.resolve(result);
+    });
+    started.on("exit", () => {
+      if (worker === started) letGo("The folder couldn't be read.");
+    });
+    worker = started;
+    return started;
+  }
+
+  /**
+   * Gives up on the process: it is killed, but not waited for, as one stuck on a
+   * dead share may never end. Whatever it still answers is ignored, and the next
+   * call gets a new one.
+   */
+  function letGo(reason: string) {
+    const [old, calls] = [worker, waiting];
+    worker = undefined;
+    waiting = new Map();
+    old?.removeAllListeners();
+    old?.kill();
+    for (const { reject, timer } of calls.values()) {
+      clearTimeout(timer);
+      reject(new Error(reason));
+    }
+  }
+
+  function cancelFolderCalls(run: string) {
+    // All history I/O for the active sync runs on this disposable worker.
+    for (const call of waiting.values()) {
+      if (call.run === run) return letGo("History sync stopped.");
+    }
+  }
+
+  function folderCall<T>(
+    operation: string,
+    input: { run: string } & Record<string, unknown>,
+    timeout = LIMIT
+  ): Promise<T> {
+    return new Promise<T>((resolve, reject) => {
+      const id = nextId++;
+      const timer = setTimeout(
+        () => letGo("The folder isn't answering. It is tried again later."),
+        timeout
+      );
+      waiting.set(id, { run: input.run, resolve, reject, timer });
+      try {
+        start().postMessage({ id, operation, input });
+      } catch (error) {
+        letGo((error as Error).message);
+      }
+    });
+  }
+
+  return {
+    folderCall,
+    cancelFolderCalls,
+    get active() {
+      return !!worker;
+    },
+    stop: () => letGo("Folder operation stopped.")
+  };
 }
+
+export const { folderCall, cancelFolderCalls } = createFolderWorker();
 
 function describe({ code, message }: { code?: string; message: string }) {
   switch (code) {

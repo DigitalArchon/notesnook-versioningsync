@@ -19,6 +19,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 import { mkdir, open, readFile, readdir, rename, rm, stat } from "fs/promises";
 import path from "path";
+import { BackupOutput, BackupRequest } from "./backup-output";
 import { ACCOUNT, COMPUTER, LAYOUT, PACK } from "./layout";
 
 /**
@@ -28,7 +29,9 @@ import { ACCOUNT, COMPUTER, LAYOUT, PACK } from "./layout";
  */
 type Where = { folder: string; account: string };
 
+const backup = new BackupOutput();
 const operations = {
+  backup: (input: BackupRequest) => backup.run(input),
   async list({ folder, account }: Where) {
     // a missing folder is a share that isn't mounted, or a wrong choice: an
     // error, never an empty folder

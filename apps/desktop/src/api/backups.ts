@@ -18,7 +18,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 */
 
 import { initTRPC } from "@trpc/server";
-import { WriteStream, createWriteStream, mkdirSync } from "node:fs";
+import { randomUUID } from "node:crypto";
+import { createFolderWorker } from "../da/folder";
+import type { BackupRequest } from "../da/backup-output";
 import path from "node:path";
 import { z } from "zod";
 import { config } from "../utils/config";
@@ -27,46 +29,50 @@ import { app } from "electron";
 
 const t = initTRPC.create();
 
-/**
- * DA fork: `closed` tells whether the whole file got to the disk. That is only
- * known once it is closed: a network share can take everything written and
- * report then that it couldn't be stored.
- */
-type BackupFile = { stream: WriteStream; error?: Error; closed: Promise<void> };
-const activeStreams = new Map<string, BackupFile>();
+type Backup = {
+  target: string;
+  busy: boolean;
+  worker: ReturnType<typeof createFolderWorker>;
+};
+const jobs = new Map<string, Backup>();
 
-function openFile(path: string): BackupFile {
-  const stream = createWriteStream(path, { encoding: "utf-8", flush: true });
-  const file: BackupFile = {
-    stream,
-    closed: new Promise((resolve, reject) => {
-      stream.on("error", (error) => (file.error ??= error));
-      stream.once("close", () => (file.error ? reject(file.error) : resolve()));
-    })
-  };
-  // it can fail before anyone asks
-  file.closed.catch(() => undefined);
-  return file;
-}
-
-function generateId() {
-  return Math.random().toString(36).slice(2);
-}
-
-function getStreamOrThrow(id: string, operation: "write" | "close") {
-  const stream = activeStreams.get(id);
-  if (!stream) {
-    throw new Error(
-      `Backup stream not found during ${operation}. The stream may have already been closed or was never opened. Stream id: ${id}`
+async function run(id: string, operation: BackupRequest) {
+  const job = jobs.get(id);
+  if (!job) throw new Error("Backup stream not found.");
+  if (job.busy) throw new Error("Backup operation still in progress.");
+  job.busy = true;
+  const call = (request: BackupRequest) =>
+    job.worker.folderCall<void>(
+      "backup",
+      { ...request, run: id },
+      request.action === "abort" ? 2000 : 10000
     );
+  let done = false;
+  try {
+    await call(operation);
+    if (operation.action === "finish") {
+      if (!jobs.has(id)) throw new Error("Backup cancelled.");
+      await call({ action: "publish" });
+      done = true;
+    }
+  } catch (err) {
+    done = true;
+    if (jobs.has(id) && job.worker.active)
+      await call({ action: "abort" }).catch(() => undefined);
+    throw err;
+  } finally {
+    job.busy = false;
+    if (done) {
+      jobs.delete(id);
+      job.worker.stop();
+    }
   }
-  return stream;
 }
 
 export const backupsRouter = t.router({
   open: t.procedure
     .input(z.object({ filename: z.string() }))
-    .mutation(({ input }) => {
+    .mutation(async ({ input }) => {
       const { filename } = input;
       if (!filename.trim()) {
         throw new Error("Invalid backup filename: filename cannot be empty.");
@@ -86,38 +92,46 @@ export const backupsRouter = t.router({
           `Invalid backup filename: resolved path "${backupPath}" is outside the configured backup directory "${resolvedBackupDir}". The configured backup directory may be invalid.`
         );
 
-      mkdirSync(resolvedBackupDir, { recursive: true });
-      const id = generateId();
-      activeStreams.set(id, openFile(backupPath));
+      if ([...jobs.values()].some((job) => job.target === backupPath))
+        throw new Error("A backup with this name is already in progress.");
+      const id = randomUUID();
+      jobs.set(id, {
+        target: backupPath,
+        busy: false,
+        worker: createFolderWorker()
+      });
+      await run(id, { action: "open", target: backupPath, run: id });
       return id;
     }),
 
   write: t.procedure
     .input(z.object({ id: z.string(), chunk: z.string() }))
-    .mutation(({ input }) => {
-      const file = getStreamOrThrow(input.id, "write");
-      return new Promise<void>((resolve, reject) => {
-        file.stream.write(Buffer.from(input.chunk, "base64"), (err) =>
-          err ? reject(file.error || err) : resolve()
-        );
-      });
-    }),
-
+    .mutation(({ input }) =>
+      run(input.id, { action: "write", chunk: input.chunk })
+    ),
   close: t.procedure
     .input(z.object({ id: z.string() }))
-    .mutation(async ({ input }) => {
-      const file = getStreamOrThrow(input.id, "close");
-      file.stream.end();
-      await file.closed.finally(() => activeStreams.delete(input.id));
+    .mutation(({ input }) => run(input.id, { action: "finish" })),
+  abort: t.procedure
+    .input(z.object({ id: z.string() }))
+    .mutation(async ({ input: { id } }) => {
+      const job = jobs.get(id);
+      if (!job) return;
+      jobs.delete(id);
+      try {
+        if (!job.busy)
+          await job.worker.folderCall(
+            "backup",
+            { run: id, action: "abort" },
+            2000
+          );
+      } finally {
+        job.worker.stop();
+      }
     })
 });
 
 app.on("before-quit", () => {
-  try {
-    for (const { stream } of activeStreams.values()) {
-      stream.end();
-    }
-  } catch {
-    // ignore
-  }
+  for (const job of jobs.values()) job.worker.stop();
+  jobs.clear();
 });

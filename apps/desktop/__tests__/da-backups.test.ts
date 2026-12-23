@@ -23,8 +23,32 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 
+import { EventEmitter } from "node:events";
+import { BackupOutput, BackupRequest } from "../src/da/backup-output";
+
 const folder = vi.hoisted(() => ({ path: "" }));
-vi.mock("electron", () => ({ app: { on: () => {} } }));
+const worker = vi.hoisted(() => ({ stall: false, killed: vi.fn() }));
+vi.mock("electron", () => ({
+  app: { on: () => {} },
+  utilityProcess: {
+    fork: () => {
+      const file = new BackupOutput();
+      const events = new EventEmitter();
+      return Object.assign(events, {
+        kill: worker.killed,
+        async postMessage({ id, input }: { id: number; input: BackupRequest }) {
+          if (worker.stall) return;
+          try {
+            await file.run(input);
+            events.emit("message", { id });
+          } catch (error) {
+            events.emit("message", { id, error });
+          }
+        }
+      });
+    }
+  }
+}));
 vi.mock("../src/utils/config", () => ({
   config: {
     get backupDirectory() {
@@ -48,6 +72,8 @@ beforeEach(async () => {
   process.on("uncaughtException", uncaught);
 });
 afterEach(async () => {
+  vi.useRealTimers();
+  worker.stall = false;
   vi.restoreAllMocks();
   process.off("uncaughtException", uncaught);
   await rm(folder.path, { recursive: true, force: true });
@@ -85,14 +111,76 @@ test("a backup has failed if something of it couldn't be written", async () => {
   vi.spyOn(fs, "write").mockImplementationOnce(((...args: any[]) =>
     args.at(-1)(failure())) as any);
   await expect(backups.write({ id, chunk })).rejects.toThrow("EIO");
-  await expect(backups.close({ id })).rejects.toThrow("EIO");
+  await expect(backups.close({ id })).rejects.toThrow("not found");
+  expect(await fs.promises.readdir(folder.path)).toEqual([]);
   expect(uncaught).not.toHaveBeenCalled();
 });
 
 test("a backup that can't even be opened fails, and nothing else does", async () => {
   await fs.promises.mkdir(join(folder.path, "a.nnbackupz"));
-  const id = await backups.open({ filename: "a.nnbackupz" });
-  await expect(backups.write({ id, chunk })).rejects.toThrow("EISDIR");
-  await expect(backups.close({ id })).rejects.toThrow("EISDIR");
+  await expect(backups.open({ filename: "a.nnbackupz" })).rejects.toThrow(
+    "already exists"
+  );
   expect(uncaught).not.toHaveBeenCalled();
+});
+
+test("aborting never publishes a partial file or replaces another backup", async () => {
+  const filename = "a.nnbackupz";
+  const id = await backups.open({ filename });
+  await backups.write({ id, chunk });
+  await expect(readFile(join(folder.path, filename))).rejects.toMatchObject({
+    code: "ENOENT"
+  });
+  await backups.abort({ id });
+  expect(await fs.promises.readdir(folder.path)).toEqual([]);
+  const next = await backups.open({ filename });
+  await backups.write({ id: next, chunk });
+  await fs.promises.writeFile(join(folder.path, filename), "existing");
+  await expect(backups.close({ id: next })).rejects.toThrow("already exists");
+  expect(await readFile(join(folder.path, filename), "utf8")).toBe("existing");
+});
+
+test("a missing share is abandoned after ten seconds", async () => {
+  vi.useFakeTimers();
+  worker.stall = true;
+  worker.killed.mockClear();
+  const pending = expect(
+    backups.open({ filename: "a.nnbackupz" })
+  ).rejects.toThrow("isn't answering");
+  await vi.advanceTimersByTimeAsync(10000);
+  await pending;
+  expect(worker.killed).toHaveBeenCalledOnce();
+});
+
+test("a late answer after a stalled flush cannot publish a file", async () => {
+  const filename = "late.nnbackupz";
+  const id = await backups.open({ filename });
+  await backups.write({ id, chunk });
+  const original = fs.fsync;
+  let late = () => {};
+  let started = () => {};
+  const waiting = new Promise<void>((resolve) => (started = resolve));
+  vi.spyOn(fs, "fsync").mockImplementation((fd, done) => {
+    late = () => original(fd, done);
+    started();
+  });
+  const closed = new Promise<void>((resolve) => {
+    const close = fs.close;
+    vi.spyOn(fs, "close").mockImplementation((fd, done) =>
+      close(fd, (err) => {
+        done(err);
+        resolve();
+      })
+    );
+  });
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  const timedOut = expect(backups.close({ id })).rejects.toThrow(
+    "isn't answering"
+  );
+  await waiting;
+  await vi.advanceTimersByTimeAsync(10000);
+  await timedOut;
+  late();
+  await closed;
+  expect(await fs.promises.readdir(folder.path)).not.toContain(filename);
 });
