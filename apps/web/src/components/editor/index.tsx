@@ -37,7 +37,8 @@ import {
   ReadonlyEditorSession,
   EditorSession,
   DocumentPreview,
-  LockedEditorSession
+  LockedEditorSession,
+  aboutToSave
 } from "../../stores/editor-store";
 import {
   useStore as useAppStore,
@@ -121,7 +122,14 @@ export async function saveContent(
     );
   });
 }
-const deferredSave = debounceWithId(saveContent, 100);
+const deferredSave = debounceWithId(
+  (sessionId: string, ignoreEdit: boolean, content: string) => {
+    // DA fork: unless it was saved at once meanwhile
+    if (aboutToSave.delete(sessionId))
+      saveContent(sessionId, ignoreEdit, content);
+  },
+  100
+);
 
 export default function TabsView() {
   const tabs = useEditorStore((store) => store.tabs);
@@ -409,6 +417,7 @@ function EditorView({
             id: session.id,
             length: data.length
           });
+          aboutToSave.add(session.id);
           deferredSave(session.id, session.id, ignoreEdit, data);
         }}
         options={{

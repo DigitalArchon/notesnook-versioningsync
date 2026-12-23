@@ -203,6 +203,19 @@ const tabSessionHistory = new TabSessionHistory({
 });
 
 const saveMutex = new Mutex();
+/** DA fork: what is said of an edit that waits for the vault, by the reason. */
+const WAITING: Record<string, string> = {
+  [VAULT_ERRORS.vaultLocked]:
+    "The vault was locked before what you typed last was saved. (Its password may have been changed on another device.) It is saved once you unlock the vault, so do that before you quit.",
+  [VAULT_ERRORS.otherPassword]:
+    "What you typed last isn't saved yet: the note's text now needs another password than the vault has here. If that was changed on another device, wait for sync to bring the change and unlock the vault with the new password. If that doesn't help, take the note out of the vault with the password it opens with, and lock it again. Either saves what you typed, so do it before you quit."
+};
+
+/**
+ * DA fork: the sessions with an edit that the editor saves in a moment. The tab
+ * can close, or the vault lock, before that.
+ */
+export const aboutToSave = new Set<string>();
 
 class EditorStore extends BaseStore<EditorStore> {
   tabs: TabItem[] = [];
@@ -256,7 +269,7 @@ class EditorStore extends BaseStore<EditorStore> {
     });
 
     db.eventManager.subscribe(EVENTS.vaultLocked, () => {
-      // DA fork: what isn't saved yet of a large note is kept until it is open
+      // DA fork: what isn't saved yet is kept until the vault is open again
       for (const session of this.get().sessions)
         if (isLockedSession(session))
           this.saveSessionContentIfNotSaved(session.id);
@@ -1120,14 +1133,13 @@ class EditorStore extends BaseStore<EditorStore> {
         );
       } catch (err) {
         const isWaiting =
-          err instanceof Error &&
-          err.message === VAULT_ERRORS.vaultLocked &&
-          "note" in session &&
-          db.vault.hasKeptEdit(session.note.id);
+          "note" in session && db.vault.hasKeptEdit(session.note.id);
+        const waiting =
+          isWaiting && err instanceof Error && WAITING[err.message];
         showToast(
           "error",
-          isWaiting
-            ? "The vault was locked before what you typed last was saved. (Its password may have been changed on another device.) It is saved once you unlock the vault, so do that before you quit."
+          waiting
+            ? waiting
             : err instanceof Error && err.stack
             ? err.message + err.stack
             : JSON.stringify(err)
@@ -1143,8 +1155,9 @@ class EditorStore extends BaseStore<EditorStore> {
   };
 
   saveSessionContentIfNotSaved = (sessionId: string) => {
-    const sessionSaveState = this.getSession(sessionId, ["default"])?.saveState;
-    if (sessionSaveState === SaveState.NotSaved) {
+    const session = this.getSession(sessionId, ["default"]);
+    const isAboutToSave = !!session && aboutToSave.delete(sessionId);
+    if (isAboutToSave || session?.saveState === SaveState.NotSaved) {
       const editor = useEditorManager.getState().getEditor(sessionId);
       const content = editor?.editor?.getContent();
       this.saveSession(

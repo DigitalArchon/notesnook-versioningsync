@@ -92,15 +92,24 @@ vi.mock("../src/components/editor/manager", () => ({
 }));
 import { EVENTS } from "@notesnook/core";
 import { showToast } from "../src/utils/toast";
-import { SaveState, useEditorStore } from "../src/stores/editor-store";
+import {
+  SaveState,
+  aboutToSave,
+  useEditorStore
+} from "../src/stores/editor-store";
 
 beforeEach(() => {
   fake.saved = [];
+  fake.kept = [];
   fake.writing = undefined;
+  aboutToSave.clear();
+  vi.mocked(showToast).mockClear();
 });
 
 /** A tab with a very large note, which is saved only now and then. */
-function openLargeNote(locked = false) {
+const openLargeNote = (locked = false) => openNote(locked, SaveState.NotSaved);
+
+function openNote(locked: boolean, saveState: SaveState) {
   const store = useEditorStore.getState();
   const tabId = store.addTab();
   const id = `session-${tabId}`;
@@ -111,7 +120,7 @@ function openLargeNote(locked = false) {
       tabId,
       note: { ...fake.note },
       locked,
-      saveState: SaveState.NotSaved,
+      saveState,
       sessionId: String(Date.now()),
       attachmentsLength: 0
     } as any);
@@ -155,5 +164,30 @@ test("what was typed in a large note waits for the vault to be unlocked, if that
       expect.stringContaining("saved once you unlock")
     )
   );
+  expect(fake.saved).toEqual([]);
+});
+
+test("what was typed a moment before the tab closes is saved, and once", async () => {
+  const { store, tabId, id } = openNote(false, SaveState.Saved);
+  aboutToSave.add(id);
+  store.closeTabs(tabId);
+  await vi.waitFor(() => expect(fake.saved).toMatchObject([{ text: "typed" }]));
+  // which the editor's timer goes by
+  expect(aboutToSave.has(id)).toBe(false);
+});
+
+test("what was typed a moment before the vault locks is kept", async () => {
+  const { store, id } = openNote(true, SaveState.Saved);
+  await store.init();
+  aboutToSave.add(id);
+  fake.events.get(EVENTS.vaultLocked)!();
+  await vi.waitFor(() => expect(fake.kept).toEqual(["typed"]));
+  expect(store.getSession(id)?.type).toBe("locked");
+});
+
+test("nothing is saved when nothing was typed", async () => {
+  const { store, tabId } = openNote(false, SaveState.Saved);
+  store.closeTabs(tabId);
+  await new Promise((resolve) => setTimeout(resolve, 20));
   expect(fake.saved).toEqual([]);
 });
