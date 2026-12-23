@@ -95,10 +95,12 @@ export const AddAIToolDialog = DialogManager.register(function AddAIToolDialog({
           <Choice
             id="ai-tool-client"
             value={client}
-            options={Object.entries(CLIENTS).map(([value, { name }]) => ({
-              value,
-              title: name
-            }))}
+            options={Object.entries(CLIENTS).map(
+              ([value, { name, title }]) => ({
+                value,
+                title: title || name
+              })
+            )}
             onChange={(client) => {
               setClient(client);
               setName(freeName(client, taken));

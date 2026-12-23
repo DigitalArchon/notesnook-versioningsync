@@ -47,7 +47,13 @@ const mcpServers = (access: Access) =>
  */
 export const CLIENTS: Record<
   string,
-  { name: string; isHttp?: boolean; setup: (access: Access) => Setup }
+  {
+    name: string;
+    /** In the list of tools, where the name alone doesn't say enough. */
+    title?: string;
+    isHttp?: boolean;
+    setup: (access: Access) => Setup;
+  }
 > = {
   "claude-code": {
     name: "Claude Code",
@@ -97,7 +103,7 @@ export const CLIENTS: Record<
           )
         }
       ],
-      note: "On the same page, set Tool call timeout to 90 seconds. With Jan's own 30, it tells the AI a change has failed while you are still reading what it asks for."
+      note: "Two more things in Jan's settings. On the same page, set Tool call timeout to 90 seconds: with Jan's own 30, it tells the AI a change has failed while you are still reading what it asks for. And if the AI says it can't see your notes, open the page of the model's provider, press the pencil beside the model, turn on Tools and save. Jan doesn't do that by itself for a provider you added."
     })
   },
   "lm-studio": {
@@ -121,6 +127,7 @@ export const CLIENTS: Record<
   },
   vscode: {
     name: "VS Code",
+    title: "VS Code or VSCodium",
     setup: ({ command, key }) => ({
       how: "Run the command MCP: Open User Configuration, and add this:",
       copy: [
@@ -135,7 +142,8 @@ export const CLIENTS: Record<
             2
           )
         }
-      ]
+      ],
+      note: "In VSCodium, this command is there only once Chat: Disable AI Features is unticked in the settings, and the chat needs an extension that provides a model. An AI extension with a chat of its own, such as Claude Code, doesn't use this list: add it here as a tool of its own."
     })
   },
   cursor: {
