@@ -504,13 +504,15 @@ export class Sync {
       const written = await collection.put(items as any);
       if (itemType === "note" || itemType === "content") {
         const accepted = new Set(written.map((item) => item.id));
+        const received = deserialized.filter(
+          (item, i) =>
+            accepted.has(item.id) ||
+            // an edit that is older than the one here is a version too
+            (itemType === "content" && !items[i])
+        );
+        await this.receivedHistory.noteToClear(tx, received, localItems, items);
         tx.afterCommit(() =>
-          this.receivedHistory.collect(
-            itemType,
-            deserialized.filter((item) => accepted.has(item.id)),
-            localItems,
-            items
-          )
+          this.receivedHistory.collect(itemType, received, localItems, items)
         );
       }
       return items;

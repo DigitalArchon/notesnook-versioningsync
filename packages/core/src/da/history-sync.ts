@@ -672,14 +672,13 @@ export class HistorySync {
   private async push(state: State, account: string, key: PackKey) {
     const rows = await this.db
       .sql()
-      .selectFrom("notehistory as v")
-      .leftJoin("sessioncontent as c", "c.id", "v.sessionContentId")
-      // the text tells: a version for a new title only used to be marked wrong
-      .select(["v.id", "v.noteId", "v.dateModified", "c.locked"])
+      .selectFrom("notehistory")
+      .select(["id", "noteId", "dateModified"])
       .execute();
     const revisions = await this.revisions(rows.map((row) => row.id));
     // the vault's promise holds in the packs too, whoever locked the note
     const locked = await this.allLockedNotes();
+    const lockedVersions = await this.lockedVersions([...locked]);
     const parents = await this.db
       .sql()
       .selectFrom("notes")
@@ -730,7 +729,7 @@ export class HistorySync {
             !isSetAside(row.id) &&
             !excluded.has(row.noteId as string) &&
             (!deviceOfSession(row.id) || revisions[row.id]?.local) &&
-            (row.locked || !locked.has(row.noteId as string)) &&
+            (lockedVersions.has(row.id) || !locked.has(row.noteId as string)) &&
             !isElsewhere(row.id, row.dateModified as number)
         )
         .map((row) => [row.id, row.dateModified as number])
@@ -890,6 +889,27 @@ export class HistorySync {
     return new Set(rows.map((row) => row.noteId as string));
   }
 
+  /**
+   * The versions of these notes that are locked themselves. The text tells: one
+   * for a new title only used to be marked wrong. Only asked for these notes, as
+   * the database reads through all of a text to get to what is stored after it.
+   */
+  private async lockedVersions(noteIds: string[]) {
+    const versions = new Set<string>();
+    for (const ids of chunks(noteIds, 500)) {
+      const rows = await this.db
+        .sql()
+        .selectFrom("notehistory as v")
+        .innerJoin("sessioncontent as c", "c.id", "v.sessionContentId")
+        .where("v.noteId", "in", ids)
+        .where("c.locked", "==", true)
+        .select("v.id")
+        .execute();
+      for (const { id } of rows) versions.add(id);
+    }
+    return versions;
+  }
+
   /** The revisions of the versions there are. Those of others are let go of. */
   private async revisions(ids: string[]) {
     const revisions = (await this.db.kv().read("daHistoryRevisions")) || {};
@@ -933,7 +953,11 @@ export class HistorySync {
         locked: !!content.locked || isCipher(content.data),
         title: content.title || "",
         type: content.contentType,
-        data: content.data,
+        // stored by a Notesnook from before October 2023
+        data:
+          content.compressed && typeof content.data === "string"
+            ? await (await this.db.compressor()).decompress(content.data)
+            : content.data,
         saves: saves[id]
       });
     }

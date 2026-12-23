@@ -103,11 +103,12 @@ export function mergeAccess(
 ): AccessState {
   const records = { ...state.records };
   const pending = { ...state.pending };
-  // a profile this computer never had is used by nothing here: it comes whole
+  // a profile this computer never had is used by nothing here: it comes whole.
+  // One that was removed can be: a tool set to it goes back to it with its ID
   const known = new Set(
-    Object.values(state.records)
-      .filter(({ key, value }) => key.startsWith("p/") && value)
-      .map(({ key }) => key.slice(2))
+    Object.keys(state.records)
+      .filter((key) => key.startsWith("p/"))
+      .map((key) => key.slice(2))
   );
   for (const record of incoming.filter(isRecord)) {
     const held = records[record.key];

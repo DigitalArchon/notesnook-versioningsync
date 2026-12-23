@@ -47,6 +47,10 @@ class Merger {
     remoteItem: MaybeDeletedItem<Item>,
     localItem: MaybeDeletedItem<Item> | undefined
   ) {
+    // DA fork: as for the content of such a note (see mergeContent). Taking in
+    // the note itself turned its sync on again, or put it in the trash
+    if (localItem && "localOnly" in localItem && localItem.localOnly) return;
+
     if (!localItem || remoteItem.dateModified > localItem.dateModified) {
       this.logger.debug(`Remote item is newer. Using remote item.`, {
         id: remoteItem.id,

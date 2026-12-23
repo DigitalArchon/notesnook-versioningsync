@@ -344,8 +344,10 @@ export default class Vault {
         await this.unlock(password);
       } catch {
         // DA fork: and here it is the other way round
-        if (content && stored?.locked)
+        if (content && stored?.locked) {
           await this.renew(noteId, content, stored.data.cipher);
+          content = await this.latest(noteId, content, stored.data.cipher);
+        }
       }
     }
 
@@ -368,6 +370,24 @@ export default class Vault {
     this.keep({ id, content, date, replaces });
     this.opened.set(id, { cipher: replaces });
     if (this.unlocked) await this.saveKept([id]);
+  }
+
+  /**
+   * DA fork: what a note says now that `renew` is done. An edit that waited may
+   * have been saved over the text it was opened with, or be waiting still.
+   */
+  private async latest(
+    id: string,
+    opened: NoteContent<false>,
+    cipher: string
+  ): Promise<NoteContent<false>> {
+    const current = await this.db.content.findByNoteId(id);
+    const [waiting] = (this.kept.get(id) || []).slice(-1);
+    if (waiting && waiting.date >= (current?.dateEdited || 0))
+      return waiting.content;
+    if (!current?.locked || current.data.cipher === cipher) return opened;
+    const { type, data } = await this.decryptContent(current);
+    return { type, data };
   }
 
   /**

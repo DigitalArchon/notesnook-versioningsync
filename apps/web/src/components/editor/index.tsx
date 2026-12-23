@@ -314,6 +314,10 @@ function EditorView({
             );
             return;
           }
+          // DA fork: what was here before stays the version it is
+          useEditorStore.getState().updateSession(session.id, ["default"], {
+            sessionId: `${Date.now()}`
+          });
           if (!item.locked) {
             if (!session.content)
               session.content = { type: "tiptap", data: item.data };
