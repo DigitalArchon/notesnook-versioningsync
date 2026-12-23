@@ -27,6 +27,7 @@ import { hosts } from "@notesnook/core";
 import { SettingsDialog } from "../../dialogs/settings";
 import { strings } from "@notesnook/intl";
 import { FixedColorSchemeThemeProvider } from "../theme-provider";
+import { FORK_NOTICE, IS_DA_FORK } from "../../da/fork";
 
 const testimonials = [
   {
@@ -121,9 +122,19 @@ function AuthContainer(props) {
             mt={10}
             sx={{ fontSize: 16, color: "paragraph-secondary" }}
           >
-            {testimonial.text}
+            {/* DA fork: what users said of Notesnook, they didn't say of it */}
+            {IS_DA_FORK
+              ? `${FORK_NOTICE} You sign in to it with your Notesnook account.`
+              : testimonial.text}
           </Text>
-          <Flex mt={2} sx={{ alignItems: "center", justifyContent: "center" }}>
+          <Flex
+            mt={2}
+            sx={{
+              alignItems: "center",
+              justifyContent: "center",
+              display: IS_DA_FORK ? "none" : "flex"
+            }}
+          >
             <Image
               src={testimonial.image}
               sx={{ borderRadius: 50, width: 40 }}

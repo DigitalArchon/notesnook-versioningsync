@@ -27,7 +27,7 @@ import { clearLogs, downloadLogs } from "../../utils/logger";
 import { useAutoUpdateStore } from "../../hooks/use-auto-updater";
 import { IssueDialog } from "../issue-dialog";
 import { strings } from "@notesnook/intl";
-import { IS_DA_FORK } from "../../da/fork";
+import { FORK_REPO_URL, IS_DA_FORK } from "../../da/fork";
 import { desktop } from "../../common/desktop-bridge";
 import { TaskManager } from "../../common/task-manager";
 import { useStore as useSettingStore } from "../../stores/setting-store";
@@ -167,7 +167,9 @@ export const AboutSettings: SettingsGroup[] = [
             type: "button",
             action: () => {
               window.open(
-                "https://github.com/streetwriters/notesnook",
+                IS_DA_FORK
+                  ? FORK_REPO_URL
+                  : "https://github.com/streetwriters/notesnook",
                 "_blank"
               );
             },

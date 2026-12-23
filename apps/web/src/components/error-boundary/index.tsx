@@ -32,6 +32,7 @@ import { strings } from "@notesnook/intl";
 import { db } from "../../common/db";
 import { createDialect } from "../../common/sqlite";
 import { getDeviceInfo } from "../../utils/platform";
+import { FORK_REPO_URL, IS_DA_FORK } from "../../da/fork";
 
 const IGNORED_ERRORS = [
   "Error in input stream",
@@ -198,6 +199,17 @@ export function ErrorComponent({ error, resetErrorBoundary }: FallbackProps) {
                 variant="secondary"
                 sx={{ alignSelf: "start", px: 30, mt: 1 }}
                 onClick={async () => {
+                  // DA fork: its problems go to the fork, not to Notesnook. What
+                  // is in the error is for the user to look at and paste.
+                  if (IS_DA_FORK) {
+                    await navigator.clipboard
+                      .writeText(
+                        `${errorToString(error)}\n\n${getDeviceInfo()}`
+                      )
+                      .catch(() => {});
+                    window.open(`${FORK_REPO_URL}/issues`, "_blank");
+                    return;
+                  }
                   const mailto = new URL("mailto:support@streetwriters.co");
                   mailto.searchParams.set(
                     "body",
@@ -211,7 +223,9 @@ ${getDeviceInfo()}`
                   window.open(mailto.toString(), "_blank");
                 }}
               >
-                {strings.contactSupport()}
+                {IS_DA_FORK
+                  ? "Copy it and open the fork's issue tracker"
+                  : strings.contactSupport()}
               </Button>
             </>
           </Flex>

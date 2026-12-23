@@ -101,7 +101,8 @@ export const DAConfigSettings: SettingsGroup[] = [
         description:
           "Clearer lists and search results are on from the start. The others " +
           "are off until you turn them on. With every switch off, the app " +
-          "works as Notesnook does.",
+          "works as Notesnook does, apart from the differences listed on the " +
+          "fork's page.",
         components: []
       },
       feature(

@@ -30,4 +30,5 @@ export const FORK_REPO_URL =
 export const FORK_NOTICE =
   "This is an unofficial fork of Notesnook, made by Digital Archon. It is not " +
   "made, endorsed or supported by Streetwriters, the makers of Notesnook. " +
-  "Report problems with it to the fork, not to Notesnook.";
+  "Report problems with it to the fork, not to Notesnook. It is a beta: keep " +
+  "backups of your notes.";
