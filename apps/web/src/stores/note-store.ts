@@ -22,6 +22,7 @@ import createStore from "../common/store";
 import { store as appStore } from "./app-store";
 import { store as trashStore } from "./trash-store";
 import Vault from "../common/vault";
+import { showToast } from "../utils/toast";
 import BaseStore from ".";
 import Config from "../utils/config";
 import { Note, VirtualizedGrouping } from "@notesnook/core";
@@ -108,7 +109,17 @@ class NoteStore extends BaseStore<NoteStore> {
     useEditorStore.getState().refreshSessionWithNoteIds(ids);
   };
 
+  private async readyForVaultChange(id: string) {
+    if (await useEditorStore.getState().flushPendingEdits(id)) return true;
+    showToast(
+      "error",
+      "This note has unsaved changes. Save it before changing its lock."
+    );
+    return false;
+  }
+
   unlock = async (id: string) => {
+    if (!(await this.readyForVaultChange(id))) return false;
     return await Vault.unlockNote(id).then(async (res) => {
       await this.refresh();
       return res;
@@ -116,8 +127,10 @@ class NoteStore extends BaseStore<NoteStore> {
   };
 
   lock = async (id: string) => {
+    if (!(await this.readyForVaultChange(id))) return false;
     if (!(await Vault.lockNote(id))) return false;
     await this.refresh();
+    return true;
   };
 
   readonly = async (state: boolean, ...ids: string[]) => {

@@ -21,7 +21,7 @@ import { NoteTools, ProposedChange } from "@notesnook/core";
 import { db } from "../../common/db";
 import { desktop } from "../../common/desktop-bridge";
 import { useKeyStore } from "../../interfaces/key-store";
-import { SaveState, useEditorStore } from "../../stores/editor-store";
+import { useEditorStore } from "../../stores/editor-store";
 import { logger } from "../../utils/logger";
 import { AITool, logAccess, useAIAccess } from "./access";
 import { ApprovalDialog } from "./approval-dialog";
@@ -90,14 +90,12 @@ async function answer({ tool, kind, name, args }: Request) {
         );
       return isAllowed;
     },
-    isBusy: (noteId) =>
-      useEditorStore
-        .getState()
+    isBusy: (noteId) => {
+      const editor = useEditorStore.getState();
+      return editor
         .getSessionsForNote(noteId)
-        .some(
-          (session) =>
-            "saveState" in session && session.saveState !== SaveState.Saved
-        ),
+        .some((session) => editor.isEditing(session.id));
+    },
     used: log
   });
   if (kind === "tools") return tools.definitions();

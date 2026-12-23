@@ -19,8 +19,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 import React, { useEffect, useLayoutEffect, useMemo, useRef } from "react";
 import { Textarea } from "@theme-ui/components";
-import { SaveState, useEditorStore } from "../../stores/editor-store";
-import { debounceWithId } from "@notesnook/common";
+import { useEditorStore } from "../../stores/editor-store";
 import { useEditorConfig, useEditorManager } from "./manager";
 import { getFontById } from "@notesnook/editor";
 import { replaceDateTime } from "@notesnook/editor";
@@ -90,7 +89,7 @@ function TitleBox(props: TitleBoxProps) {
         });
         if (!preventSave) {
           pendingChanges.current = true;
-          debouncedOnTitleChange(sessionId, sessionId, title, pendingChanges);
+          queueTitle(sessionId, title, pendingChanges);
         }
       }
     );
@@ -151,7 +150,7 @@ function TitleBox(props: TitleBoxProps) {
           dateFormat,
           timeFormat
         ).replace(NEWLINE_STRIP_REGEX, " ");
-        debouncedOnTitleChange(id, id, e.target.value, pendingChanges);
+        queueTitle(id, e.target.value, pendingChanges);
         resizeTextarea(e.target);
       }}
     />
@@ -171,16 +170,15 @@ export function resizeTextarea(input: HTMLTextAreaElement) {
   });
 }
 
-async function onTitleChange(
+function queueTitle(
   noteId: string,
   title: string,
   pendingChanges: React.MutableRefObject<boolean>
 ) {
-  await useEditorStore.getState().setTitle(noteId, title);
-  pendingChanges.current = false;
+  useEditorStore.getState().queueTitle(noteId, title, () => {
+    pendingChanges.current = false;
+  });
 }
-
-const debouncedOnTitleChange = debounceWithId(onTitleChange, 100);
 
 function withSelectionPersist(
   input: HTMLTextAreaElement,

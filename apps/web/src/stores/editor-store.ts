@@ -216,8 +216,26 @@ const WAITING: Record<string, string> = {
  * can close, or the vault lock, before that.
  */
 export const aboutToSave = new Set<string>();
-/** DA fork: the notes that new sessions have become: their tabs may be gone. */
-const createdBy = new Map<string, string>();
+// A draft may have a second save queued when its first save creates the note.
+const drafts = new Map<string, { writes: number; noteId?: string }>();
+let account = 0;
+const titles = new Map<
+  string,
+  {
+    title: string;
+    timer?: ReturnType<typeof setTimeout>;
+    done: () => void;
+  }
+>();
+
+function takeTitle(id: string) {
+  const edit = titles.get(id);
+  if (edit) {
+    clearTimeout(edit.timer);
+    titles.delete(id);
+  }
+  return edit;
+}
 
 class EditorStore extends BaseStore<EditorStore> {
   tabs: TabItem[] = [];
@@ -255,19 +273,51 @@ class EditorStore extends BaseStore<EditorStore> {
     );
   };
 
+  private updateWindowTitle = (session = this.getActiveSession()) => {
+    setDocumentTitle(
+      !useSettingStore.getState().hideNoteTitle && session && "note" in session
+        ? session.note.title
+        : undefined
+    );
+  };
+
+  isEditing = (id: string) => {
+    const session = this.getSession(id, ["default", "new"]);
+    return (
+      !!session &&
+      (aboutToSave.has(id) ||
+        titles.has(id) ||
+        session.saveState !== SaveState.Saved)
+    );
+  };
+
   init = async () => {
     useSettingStore.subscribe(
       (s) => s.hideNoteTitle,
-      (state) => {
-        setDocumentTitle(
-          state ? this.get().getActiveSession()?.title : undefined
-        );
-      }
+      () => this.updateWindowTitle()
     );
 
+    const discardAccount = () => {
+      account++;
+      aboutToSave.clear();
+      for (const id of titles.keys()) takeTitle(id);
+      drafts.clear();
+      this.set({
+        tabs: [],
+        sessions: [],
+        activeTabId: undefined,
+        history: [],
+        tabHistory: {},
+        canGoBack: false,
+        canGoForward: false,
+        documentPreview: undefined
+      });
+      setDocumentTitle();
+    };
+    db.eventManager.subscribe("da:beforeReset", discardAccount);
     db.eventManager.subscribe(EVENTS.userLoggedOut, () => {
-      const { closeTabs, tabs } = this.get();
-      closeTabs(...tabs.map((s) => s.id));
+      discardAccount();
+      this.addTab();
     });
 
     db.eventManager.subscribe(EVENTS.vaultLocked, () => {
@@ -301,14 +351,18 @@ class EditorStore extends BaseStore<EditorStore> {
       EVENTS.syncItemMerged,
       (item?: MaybeDeletedItem<Item>) => {
         if (!item) return;
-        const { sessions, closeTabs, updateSession, openSession } = this.get();
+        const { sessions, updateSession, openSession } = this.get();
         const clearIds: string[] = [];
         for (const session of sessions) {
           if (session.type === "new") continue;
           if (session.note.id !== item.id && session.note.contentId !== item.id)
             continue;
-          if (isDeleted(item) || isTrashItem(item))
-            clearIds.push(session.tabId);
+          if (isDeleted(item) || isTrashItem(item)) {
+            // An older entry in the tab's back stack can refer to the
+            // deleted note while the tab displays something else.
+            if (this.get().tabs.some((t) => t.sessionId === session.id))
+              clearIds.push(session.tabId);
+          }
           // if a note becomes conflicted, reopen the session
           else if (
             session.type !== "conflicted" &&
@@ -367,15 +421,14 @@ class EditorStore extends BaseStore<EditorStore> {
             );
           }
         }
-        if (clearIds.length > 0) closeTabs(...clearIds);
+        if (clearIds.length > 0) this.removeTabs(clearIds, true);
       }
     );
 
     db.eventManager.subscribe(
       EVENTS.databaseUpdated,
       async (event: DatabaseUpdatedEvent) => {
-        const { sessions, openSession, closeTabs, updateSession, tabs } =
-          this.get();
+        const { sessions, openSession, updateSession, tabs } = this.get();
         const clearIds: string[] = [];
         if (event.collection === "notes") {
           // when a note is permanently deleted from trash
@@ -547,7 +600,7 @@ class EditorStore extends BaseStore<EditorStore> {
             }
           }
         }
-        if (clearIds.length > 0) closeTabs(...clearIds);
+        if (clearIds.length > 0) this.removeTabs(clearIds, true);
       }
     );
 
@@ -609,14 +662,7 @@ class EditorStore extends BaseStore<EditorStore> {
       this.saveSessionContentIfNotSaved(activeSession.id);
     }
 
-    if (
-      id &&
-      !useSettingStore.getState().hideNoteTitle &&
-      session &&
-      "note" in session
-    ) {
-      setDocumentTitle(session.note.title);
-    } else setDocumentTitle();
+    this.updateWindowTitle(session);
 
     AppEventManager.publish(AppEvents.toggleEditor, true);
 
@@ -976,23 +1022,22 @@ class EditorStore extends BaseStore<EditorStore> {
     session: EditorSession,
     options?: { force?: boolean; silent?: boolean }
   ) => {
+    // Opening another note must not transfer a pending draft's identity.
+    if (
+      this.getSession(session.id, ["new"]) &&
+      (drafts.has(session.id) ||
+        titles.has(session.id) ||
+        aboutToSave.has(session.id))
+    ) {
+      this.saveSessionContentIfNotSaved(session.id);
+      session.id = tabSessionHistory.add(session.tabId);
+    }
     this.set((state) => {
       const index = state.sessions.findIndex((s) => s.id === session.id);
       if (index > -1) {
         if (options?.force)
           session.nonce = (state.sessions[index]?.nonce || 0) + 1;
-        const oldSession = state.sessions[index];
-        // SPECIAL CASE: when a user types in a new session, it gets converted
-        // into a default session with the same id. In this case, we want to
-        // keep the content that the user has typed in the editor instead of
-        // replacing it with the content of the note (which can be stale).
-        if (
-          oldSession.type === "new" &&
-          session.type === "default" &&
-          !!oldSession.content
-        )
-          state.sessions[index] = { ...session, content: oldSession.content };
-        else state.sessions[index] = session;
+        state.sessions[index] = session;
       } else state.sessions.push(session);
     });
 
@@ -1012,7 +1057,15 @@ class EditorStore extends BaseStore<EditorStore> {
     // do not allow saving of readonly session
     if (partial.note?.readonly) return;
 
-    await saveMutex.runExclusive(async () => {
+    const owner = account;
+    const draft =
+      session.type === "new" ? drafts.get(id) || { writes: 0 } : undefined;
+    if (draft) {
+      draft.writes++;
+      drafts.set(id, draft);
+    }
+    const saving = saveMutex.runExclusive(async () => {
+      if (account !== owner) return;
       // a new title or a pin doesn't save what was typed in a large note
       const isContentUnsaved =
         !partial.content &&
@@ -1020,20 +1073,14 @@ class EditorStore extends BaseStore<EditorStore> {
       // it stays unsaved meanwhile, for closing the tab to save it
       if (!isContentUnsaved) this.setSaveState(id, 0);
       try {
-        // Get session again as it might have changed to default.
-        // DA fork: or its tab was closed, which is no reason to lose the text
+        const live = this.getSession(id, ["default"]);
         const currentSession =
-          session.type === "new"
-            ? this.getSession(id, ["new", "default"]) ||
-              (partial.content && session)
-            : session;
-
-        if (!currentSession) return;
+          draft && live && live.note.id === draft.noteId ? live : session;
         const sessionId = getSessionId(currentSession);
         let noteId =
           "note" in currentSession
             ? currentSession.note.id
-            : partial.note?.id || createdBy.get(id);
+            : partial.note?.id || draft?.noteId;
 
         if (isLockedSession(currentSession) && partial.content) {
           if (!noteId) return;
@@ -1050,27 +1097,31 @@ class EditorStore extends BaseStore<EditorStore> {
               noteId,
               length: partial.content.data.length
             });
-          noteId = await db.notes.add({
-            ...partial.note,
-            dateEdited:
-              partial.ignoreEdit && currentSession.type === "default"
-                ? currentSession.note.dateEdited
-                : undefined,
-            contentId:
-              currentSession.type === "default"
-                ? currentSession.note.contentId
-                : undefined,
-            content: partial.content,
-            sessionId,
-            id: noteId
-          });
+          noteId = await db.notes.add(
+            {
+              ...partial.note,
+              dateEdited:
+                partial.ignoreEdit && currentSession.type === "default"
+                  ? currentSession.note.dateEdited
+                  : undefined,
+              contentId:
+                currentSession.type === "default"
+                  ? currentSession.note.contentId
+                  : undefined,
+              content: partial.content,
+              sessionId,
+              id: noteId
+            },
+            () => owner === account
+          );
         }
 
+        if (owner !== account) return;
         const note = noteId && (await db.notes.note(noteId));
         if (!note) throw new Error("Note not saved.");
 
         if (currentSession.type === "new") {
-          createdBy.set(id, note.id);
+          if (draft) draft.noteId = note.id;
           const context = useNoteStore.getState().context;
           await addNotebook(note, context);
           await addTag(note, context);
@@ -1087,9 +1138,30 @@ class EditorStore extends BaseStore<EditorStore> {
           attachmentsLength !== currentSession.attachmentsLength;
         if (shouldRefreshNotes) useNoteStore.getState().refresh();
 
+        if (owner !== account) return;
         if (currentSession.type === "new") {
-          if (this.getSession(id))
-            await this.openSession(note, { force: true });
+          // Convert only the originating draft, even if another tab is active.
+          if (this.getSession(id, ["new"])) {
+            const tags = await db.notes.tags(note.id);
+            const colors = await db.relations.to(note, "color").get();
+            this.set((state) => {
+              const index = state.sessions.findIndex(
+                (s) => s.id === id && s.type === "new"
+              );
+              if (index < 0) return;
+              const old = state.sessions[index] as NewEditorSession;
+              state.sessions[index] = {
+                ...old,
+                type: "default",
+                note,
+                sessionId,
+                tags,
+                color: colors[0]?.fromId,
+                attachmentsLength,
+                content: old.content ?? partial.content
+              };
+            });
+          }
         } else {
           // update any conflicted session that has the same content opened
           if (partial.content) {
@@ -1127,9 +1199,7 @@ class EditorStore extends BaseStore<EditorStore> {
           }
         }
 
-        setDocumentTitle(
-          useSettingStore.getState().hideNoteTitle ? undefined : note.title
-        );
+        this.updateWindowTitle();
         // nor does this save an edit made since it began
         const isEditedSince =
           this.getSession(id, ["default"])?.saveState === SaveState.NotSaved;
@@ -1140,6 +1210,7 @@ class EditorStore extends BaseStore<EditorStore> {
             : SaveState.Saved
         );
       } catch (err) {
+        if (owner !== account) return;
         const isWaiting =
           "note" in session && db.vault.hasKeptEdit(session.note.id);
         const waiting =
@@ -1152,40 +1223,86 @@ class EditorStore extends BaseStore<EditorStore> {
             ? err.message + err.stack
             : JSON.stringify(err)
         );
+        // A title has no copy in the body editor. Keep it for a retry
+        // when a save fails, unless a newer title is already pending.
+        if (
+          partial.note?.title !== undefined &&
+          !titles.has(id) &&
+          this.getSession(id, ["new", "default"])
+        )
+          titles.set(id, { title: partial.note.title, done: () => {} });
         this.setSaveState(id, SaveState.NotSaved);
         console.error(err);
         if (err instanceof Error) logger.error(err);
-        if (isLockedSession(session) && "note" in session) {
+        if (
+          isLockedSession(session) &&
+          "note" in session &&
+          this.getSession(id, ["default"])
+        ) {
           this.get().openSession(session.note, { force: true });
         }
       }
     });
+    return saving.finally(() => {
+      if (draft && --draft.writes === 0 && drafts.get(id) === draft)
+        drafts.delete(id);
+    });
   };
 
-  saveSessionContentIfNotSaved = (sessionId: string, isClosing = false) => {
-    const session = this.getSession(
-      sessionId,
-      isClosing ? ["default", "new"] : ["default"]
-    );
+  queueTitle = (id: string, title: string, done: () => void) => {
+    takeTitle(id);
+    const timer = setTimeout(() => {
+      if (takeTitle(id)) void this.setTitle(id, title).finally(done);
+    }, 100);
+    titles.set(id, { title, done, timer });
+  };
+
+  flushPendingEdits = async (noteId?: string) => {
+    const relevant = () =>
+      noteId ? this.getSessionsForNote(noteId) : this.get().sessions;
+    for (const session of relevant())
+      this.saveSessionContentIfNotSaved(session.id);
+    // A stalled write must not hold the logout dialog open indefinitely.
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      const completed = await Promise.race([
+        saveMutex.runExclusive(() => true),
+        new Promise<false>((resolve) => {
+          timer = setTimeout(() => resolve(false), 10000);
+        })
+      ]);
+      return (
+        completed &&
+        (noteId !== undefined || !db.vault.hasKeptEdit()) &&
+        !relevant().some(
+          (s) =>
+            titles.has(s.id) ||
+            aboutToSave.has(s.id) ||
+            (s.type === "default" && s.saveState !== SaveState.Saved) ||
+            (s.type === "new" && !!s.content)
+        )
+      );
+    } finally {
+      clearTimeout(timer);
+    }
+  };
+
+  saveSessionContentIfNotSaved = (sessionId: string) => {
+    const session = this.getSession(sessionId, ["default", "new"]);
     if (!session) return;
+    const title = takeTitle(sessionId);
+    if (title) void this.setTitle(sessionId, title.title).finally(title.done);
     const isAboutToSave = aboutToSave.delete(sessionId);
     if (
       isAboutToSave ||
       (session.type === "default" && session.saveState === SaveState.NotSaved)
     ) {
       const editor = useEditorManager.getState().getEditor(sessionId);
-      const content = editor?.editor?.getContent();
-      this.saveSession(
-        sessionId,
-        content
-          ? {
-              content: {
-                data: content,
-                type: "tiptap"
-              }
-            }
-          : {}
-      );
+      const content = editor?.editor?.getContent() ?? session.content?.data;
+      if (content !== undefined)
+        void this.saveSession(sessionId, {
+          content: { data: content, type: "tiptap" }
+        });
     }
   };
 
@@ -1228,7 +1345,16 @@ class EditorStore extends BaseStore<EditorStore> {
     closeTabs(...tabs);
   };
 
-  closeTabs = (...ids: string[]) => {
+  closeTabs = (...ids: string[]) => this.removeTabs(ids, false);
+
+  private removeTabs = (ids: string[], deleted: boolean) => {
+    if (deleted) {
+      for (const tab of this.get().tabs) {
+        if (!ids.includes(tab.id)) continue;
+        const session = this.getSession(tab.sessionId, ["default"]);
+        if (session && this.isEditing(session.id)) this.offerRecovery(session);
+      }
+    }
     this.set((state) => {
       const tabs: TabItem[] = [];
       for (let i = 0; i < state.tabs.length; ++i) {
@@ -1238,19 +1364,18 @@ class EditorStore extends BaseStore<EditorStore> {
           continue;
         }
 
-        this.saveSessionContentIfNotSaved(tab.sessionId, true);
+        if (deleted) {
+          aboutToSave.delete(tab.sessionId);
+          takeTitle(tab.sessionId);
+        } else this.saveSessionContentIfNotSaved(tab.sessionId);
 
         db.fs().cancel(tab.sessionId).catch(console.error);
         if (state.history.includes(tab.id))
           state.history.splice(state.history.indexOf(tab.id), 1);
 
-        const tabHistory = tabSessionHistory.getTabHistory(tab.id);
-        state.sessions = state.sessions.filter((session) => {
-          return (
-            !tabHistory.back.includes(session.id) &&
-            !tabHistory.forward.includes(session.id)
-          );
-        });
+        state.sessions = state.sessions.filter(
+          (session) => session.tabId !== tab.id
+        );
         tabSessionHistory.clearStackForTab(tab.id);
       }
       state.tabs = tabs;
@@ -1259,6 +1384,62 @@ class EditorStore extends BaseStore<EditorStore> {
     const { history, tabs } = this.get();
     this.focusTab(history.pop());
     if (tabs.length === 0) this.addTab();
+  };
+
+  // Never recreate a deleted ID or silently sync an unpublished draft.
+  private offerRecovery = (session: DefaultEditorSession) => {
+    const owner = account;
+    const locked = isLockedSession(session);
+    const title = titles.get(session.id)?.title ?? session.note.title;
+    const data =
+      useEditorManager.getState().getEditor(session.id)?.editor?.getContent() ??
+      session.content?.data;
+    let busy = false;
+    const clear = () => {
+      toast?.hide();
+      reset.unsubscribe();
+      lock?.unsubscribe();
+    };
+    const reset = db.eventManager.subscribe("da:beforeReset", clear);
+    const lock = locked
+      ? db.eventManager.subscribe(EVENTS.vaultLocked, clear)
+      : undefined;
+    const toast = showToast(
+      "warn",
+      "A deleted note had unsaved changes. You can keep a separate local copy.",
+      [
+        {
+          text: "Save local copy",
+          onClick: async () => {
+            if (busy || owner !== account || (locked && !db.vault.unlocked))
+              return;
+            busy = true;
+            try {
+              const content = data
+                ? { type: "tiptap" as const, data }
+                : undefined;
+              const id = await db.notes.add(
+                {
+                  title,
+                  localOnly: true,
+                  content: locked ? undefined : content
+                },
+                () => owner === account
+              );
+              if (locked && content && owner === account)
+                await db.vault.saveOrFail({ id, content, sessionId: getId() });
+              if (owner === account) useNoteStore.getState().refresh();
+              clear();
+            } catch (error) {
+              busy = false;
+              showToast("error", (error as Error).message);
+            }
+          }
+        },
+        { text: "Discard", onClick: clear }
+      ],
+      0
+    );
   };
 
   setTitle = (id: string, title: string) => {

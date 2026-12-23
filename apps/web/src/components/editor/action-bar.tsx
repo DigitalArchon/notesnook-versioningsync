@@ -404,9 +404,9 @@ const TabStrip = React.memo(function TabStrip() {
                   isRevealInListDisabled={isFocusMode}
                   type={session.type}
                   onSave={() => {
-                    const { activeEditorId, getEditor } =
-                      useEditorManager.getState();
-                    const editor = getEditor(activeEditorId || "")?.editor;
+                    const editor = useEditorManager
+                      .getState()
+                      .getEditor(session.id)?.editor;
                     if (!editor) return;
                     saveContent(session.id, false, editor.getContent());
                   }}

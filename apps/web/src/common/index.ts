@@ -488,6 +488,13 @@ export async function logout() {
   const result = await showLogoutConfirmation();
   if (!result) return;
 
+  if (!(await useEditorStore.getState().flushPendingEdits())) {
+    showToast(
+      "error",
+      "Some changes are still unsaved. Save them or unlock the vault before signing out. Restore any edited notes from Trash first."
+    );
+    return;
+  }
   if (result.checks?.backup) {
     try {
       // it tells of a failure by its result
