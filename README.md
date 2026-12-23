@@ -4,9 +4,12 @@
 > **This is an unofficial fork of Notesnook for the Linux desktop, made by Digital Archon.** It is not made,
 > endorsed or supported by Streetwriters, the makers of Notesnook. Please
 > [report problems with it here](#report-a-problem), not to them.
->
-> **It is a beta.** It works with your real Notesnook account, so what you change or delete in it changes on
-> your phone too. Please read [Before you use it](packaging/README.md#before-you-use-it) first.
+
+> [!WARNING]
+> **Public beta: expect bugs.** It has been tested, but hardly anyone has used it day to day yet. It works with your
+> real Notesnook account, so what you change or delete in it, or what a bug does, reaches your phone too. Make a full
+> backup first, and don't rely on it yet for notes you can't afford to lose. Please read
+> [Before you use it](packaging/README.md#before-you-use-it) before you sign in.
 
 It opens the same notes as Notesnook's own apps, with the same account and encryption. It adds easier lists and
 search, a fuller version history that your computers can share, and access for AI tools to the notes you choose.
