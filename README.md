@@ -73,7 +73,8 @@ With every switch off it works as Notesnook does, except for what follows.
   locks here as soon as the app hears of it, and what you typed last is saved once you unlock it. A note left with
   an earlier password gets the present one when you open it with the earlier one.
 - Old versions of a locked note follow the vault: they get its new password too, and locking a note on another
-  device removes its readable versions here. Deleting a note for good there removes all of them.
+  device removes its readable versions here. All versions of a note that is in the trash here go when it is deleted for
+  good there.
 - Files that are only in locked notes are shown and saved from the list of attachments only once the vault is open.
 - A short vault password has to be confirmed, and the app says
   [what the vault doesn't lock](docs/security-and-privacy.md#the-vault).
@@ -82,8 +83,8 @@ With every switch off it works as Notesnook does, except for what follows.
 
 - A backup has its final name only once the disk or network share has taken all of it. If some of your files
   couldn't be downloaded for it, you are told which.
-- Restoring a file never removes one that works before the new one is there. Restoring a full backup works while
-  you are signed in, also when its files aren't on this computer.
+- A file you have is only replaced by a backup's once that has been read through and is whole. Restoring a full
+  backup works while you are signed in, also when its files aren't on this computer.
 - Automatic backups start when you turn them on, not at the next start.
 
 **Notes with _Sync off_**

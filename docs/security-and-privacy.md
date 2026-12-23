@@ -78,7 +78,9 @@ here, and these are its limits:
   can be guessed. Use 16 characters or more, such as five random words. The same goes for your account's password.
 - **Old versions follow the note.** Locking a note removes its readable versions, also here when you lock it on another
   device. Changing the vault's password on this computer gives its old versions the new one. Those on your other
-  computers keep the old password, unless version history is synced between them.
+  computers keep the old password, unless version history is synced between them. A note deleted for good on another
+  device takes its versions here along if it was in the trash here. If it never was, they stay in the database, out of
+  sight: turning a note's sync off sends the very same notice, and such a note can come back.
 - **While the vault is open,** its password is in the app's memory, until it locks after the time you set
   (Settings > Vault).
 
