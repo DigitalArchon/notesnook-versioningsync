@@ -66,12 +66,18 @@ export function profilesOf(state: AccessState): AccessProfile[] {
   for (const { key, value } of Object.values(state.records)) {
     const [kind, id] = key.split("/");
     if (kind === "p" && value && typeof value === "object")
-      profiles.set(id, { id, ...value, rules: {} });
+      profiles.set(id, {
+        id,
+        ...value,
+        everything: levelOf(value.everything),
+        askFirst: value.askFirst !== false,
+        rules: {}
+      });
   }
   for (const { key, value } of Object.values(state.records)) {
     const [kind, id, rule] = key.split("/");
     if (kind === "r" && typeof value === "string" && profiles.has(id))
-      profiles.get(id)!.rules[rule as RuleKey] = value;
+      profiles.get(id)!.rules[rule as RuleKey] = levelOf(value);
   }
   return [...profiles.values()].sort((a, b) => a.name.localeCompare(b.name));
 }
@@ -167,6 +173,10 @@ const highest = ({ records, pending }: AccessState) =>
 
 const isLevel = (value: unknown): value is AccessLevel =>
   ACCESS_LEVELS.includes(value as AccessLevel);
+
+/** One this version doesn't know, such as a later version's, gives nothing. */
+const levelOf = (value: unknown): AccessLevel =>
+  isLevel(value) ? value : "none";
 
 function isRecord(record: any): record is AccessRecord {
   if (

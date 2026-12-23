@@ -59,6 +59,22 @@ test("less access holds at once, more waits", () => {
   expect(rules(acceptPending(b))).toMatchObject({ "note:2": "read" });
 });
 
+test("a level this version doesn't know gives nothing, and it asks unless told not to", () => {
+  const later = { name: "Later", everything: "" } as unknown as typeof cloud;
+  let state = setAccess(EMPTY_ACCESS, profileKey("later"), later, "a");
+  const level = "comment" as unknown as "read";
+  state = setAccess(state, ruleKey("later", "note:1"), level, "a");
+  expect(profilesOf(state)).toEqual([
+    {
+      id: "later",
+      name: "Later",
+      everything: "none",
+      askFirst: true,
+      rules: { "note:1": "none" }
+    }
+  ]);
+});
+
 test("everything that could widen waits", () => {
   const a = make();
   const b = send(a, EMPTY_ACCESS);
