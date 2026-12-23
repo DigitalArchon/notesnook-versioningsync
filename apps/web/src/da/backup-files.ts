@@ -17,8 +17,9 @@ You should have received a copy of the GNU General Public License
 along with this program.  If not, see <http://www.gnu.org/licenses/>.
 */
 
-import type { StreamableFS } from "@notesnook/streamable-fs";
+import type { FileHandle, StreamableFS } from "@notesnook/streamable-fs";
 import { ConfirmDialog } from "../dialogs/confirm";
+import type { ZipEntry } from "../utils/streams/unzip-stream";
 import { showToast } from "../utils/toast";
 
 const NAMED = 5;
@@ -59,29 +60,89 @@ export async function tellIncompleteBackup(
 }
 
 /**
- * Puts a file from a backup in place. The one that is there is replaced only
- * once the new one is written out and whole: a full disk or a damaged backup
- * would otherwise take a file that worked.
+ * Reads a file in a backup, from its start each time. The entry's own stream()
+ * can be read only once, ends as if all were well when bytes have changed, and
+ * never ends when the entry can't be opened.
+ */
+export function readEntry({ entry }: Pick<ZipEntry, "entry">) {
+  const { readable, writable } = new TransformStream<Uint8Array, Uint8Array>();
+  const read = entry.getData?.(writable, {
+    checkSignature: true,
+    // the last bytes are there before it is known whether they are right
+    preventClose: true,
+    // as for any stored entry, that isn't checked
+    useWebWorkers: false
+  });
+  Promise.resolve(read)
+    .then(() => writable.close())
+    .catch((e) => writable.abort(e))
+    .catch(() => {});
+  return readable;
+}
+
+const isNotWhole = () => new Error("The file in the backup isn't whole.");
+
+/**
+ * Puts a file from a backup in place. If there is one already, the backup's is
+ * read through first: a damaged one would otherwise take the place of a file
+ * that works. And if it is the same, as when someone restores on the computer
+ * the backup is from, nothing is touched.
+ *
+ * It is written once, straight to its place, so the disk needs no room for two.
  */
 export async function restoreFile(
-  fs: Pick<StreamableFS, "createFile" | "deleteFile" | "moveFile" | "readFile">,
+  fs: Pick<StreamableFS, "createFile" | "deleteFile" | "readFile">,
   file: { hash: string; size: number; mimeType: string },
-  data: ReadableStream<Uint8Array>
+  read: () => ReadableStream<Uint8Array>
 ) {
-  const create = (name: string) =>
-    fs.createFile(name, file.size, file.mimeType, { overwrite: true });
-  const temp = `${file.hash}-temp`;
+  const { hash, size, mimeType } = file;
+  const existing = await fs.readFile(hash);
+  if (existing && (await isSameFile(existing, size, read()))) return;
+
+  const handle = await fs.createFile(hash, size, mimeType, { overwrite: true });
   try {
-    await data.pipeTo((await create(temp)).writeable);
-    const written = await fs.readFile(temp);
+    await read().pipeTo(handle.writeable);
+    const written = await fs.readFile(hash);
     if (
       !written ||
-      (await written.size()) !== file.size + written.chunks.length * ABYTES
+      (await written.size()) !== size + written.chunks.length * ABYTES
     )
-      throw new Error("The file in the backup isn't whole.");
-    await fs.moveFile(written, await create(file.hash));
+      throw isNotWhole();
   } catch (e) {
-    await fs.deleteFile(temp).catch(() => {});
+    // a part of a file would be taken for one that is here
+    await fs.deleteFile(hash).catch(() => {});
     throw e;
   }
+}
+
+/** Reads all of the backup's file, and throws if it isn't whole. */
+async function isSameFile(
+  existing: FileHandle,
+  size: number,
+  data: ReadableStream<Uint8Array>
+) {
+  let isSame = true;
+  let length = 0;
+  let chunks = 0;
+  await data.pipeTo(
+    new WritableStream({
+      async write(chunk) {
+        length += chunk.length;
+        const index = chunks++;
+        if (isSame)
+          isSame = isEqual(
+            await existing.readChunk(index).catch(() => null),
+            chunk
+          );
+      }
+    })
+  );
+  if (length !== size + chunks * ABYTES) throw isNotWhole();
+  return isSame && chunks === existing.chunks.length;
+}
+
+function isEqual(a: Uint8Array | null, b: Uint8Array) {
+  if (a?.length !== b.length) return false;
+  for (let i = 0; i < b.length; i++) if (a[i] !== b[i]) return false;
+  return true;
 }

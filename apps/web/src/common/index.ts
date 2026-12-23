@@ -65,6 +65,7 @@ import { TaskScheduler } from "../utils/task-scheduler";
 import { path } from "@notesnook-importer/core/dist/src/utils/path";
 import {
   nameFiles,
+  readEntry,
   restoreFile,
   tellIncompleteBackup
 } from "../da/backup-files";
@@ -402,17 +403,13 @@ export async function restoreBackupFile(backupFile: File) {
           if (!attachment || skippedAttachments.has(hash)) continue;
 
           const wasHere = await db.fs().exists(hash);
-          const isRestored = await restoreFile(
-            streamablefs,
-            attachment,
-            entry
-              .stream()
-              .pipeThrough(
-                new ChunkedStream(
-                  attachment.chunkSize + ABYTES,
-                  isFeatureSupported("opfs") ? "copy" : "nocopy"
-                )
+          const isRestored = await restoreFile(streamablefs, attachment, () =>
+            readEntry(entry).pipeThrough(
+              new ChunkedStream(
+                attachment.chunkSize + ABYTES,
+                isFeatureSupported("opfs") ? "copy" : "nocopy"
               )
+            )
           ).then(
             () => true,
             (e) => {
