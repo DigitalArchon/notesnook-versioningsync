@@ -18,7 +18,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 */
 
 import { initTRPC } from "@trpc/server";
-import { createWriteStream, mkdirSync } from "node:fs";
+import { WriteStream, createWriteStream, mkdirSync } from "node:fs";
 import path from "node:path";
 import { z } from "zod";
 import { config } from "../utils/config";
@@ -27,7 +27,27 @@ import { app } from "electron";
 
 const t = initTRPC.create();
 
-const activeStreams = new Map<string, NodeJS.WritableStream>();
+/**
+ * DA fork: `closed` tells whether the whole file got to the disk. That is only
+ * known once it is closed: a network share can take everything written and
+ * report then that it couldn't be stored.
+ */
+type BackupFile = { stream: WriteStream; error?: Error; closed: Promise<void> };
+const activeStreams = new Map<string, BackupFile>();
+
+function openFile(path: string): BackupFile {
+  const stream = createWriteStream(path, { encoding: "utf-8", flush: true });
+  const file: BackupFile = {
+    stream,
+    closed: new Promise((resolve, reject) => {
+      stream.on("error", (error) => (file.error ??= error));
+      stream.once("close", () => (file.error ? reject(file.error) : resolve()));
+    })
+  };
+  // it can fail before anyone asks
+  file.closed.catch(() => undefined);
+  return file;
+}
 
 function generateId() {
   return Math.random().toString(36).slice(2);
@@ -67,41 +87,34 @@ export const backupsRouter = t.router({
         );
 
       mkdirSync(resolvedBackupDir, { recursive: true });
-      const stream = createWriteStream(backupPath, { encoding: "utf-8" });
       const id = generateId();
-      activeStreams.set(id, stream);
+      activeStreams.set(id, openFile(backupPath));
       return id;
     }),
 
   write: t.procedure
     .input(z.object({ id: z.string(), chunk: z.string() }))
     .mutation(({ input }) => {
-      const stream = getStreamOrThrow(input.id, "write");
+      const file = getStreamOrThrow(input.id, "write");
       return new Promise<void>((resolve, reject) => {
-        stream.write(Buffer.from(input.chunk, "base64"), (err) =>
-          err ? reject(err) : resolve()
+        file.stream.write(Buffer.from(input.chunk, "base64"), (err) =>
+          err ? reject(file.error || err) : resolve()
         );
       });
     }),
 
   close: t.procedure
     .input(z.object({ id: z.string() }))
-    .mutation(({ input }) => {
-      const stream = getStreamOrThrow(input.id, "close");
-      return new Promise<void>((resolve, reject) => {
-        // the callback gets the error of a file that couldn't be finished
-        stream.end((error?: Error | null) => {
-          activeStreams.delete(input.id);
-          if (error) reject(error);
-          else resolve();
-        });
-      });
+    .mutation(async ({ input }) => {
+      const file = getStreamOrThrow(input.id, "close");
+      file.stream.end();
+      await file.closed.finally(() => activeStreams.delete(input.id));
     })
 });
 
 app.on("before-quit", () => {
   try {
-    for (const stream of activeStreams.values()) {
+    for (const { stream } of activeStreams.values()) {
       stream.end();
     }
   } catch {
