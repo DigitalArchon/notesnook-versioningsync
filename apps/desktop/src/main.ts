@@ -33,6 +33,7 @@ import { setupCheckout } from "./utils/checkout";
 import { configureAutoUpdater } from "./utils/autoupdater";
 import { saveBeforeClosing, saveBeforeQuitting } from "./da/closing";
 import { IS_DA_FORK, SPELLCHECK_DICTIONARIES_URL } from "./da/fork";
+import { sendNoReports } from "./da/no-reports";
 import { refuseNewerNotes } from "./da/older-version";
 import { applyMCPSettings } from "./da/mcp";
 import { mcpSettings } from "./da/mcp/store";
@@ -62,6 +63,8 @@ const appHostnames = isDevelopment()
 // Pending nn:// link to open once the window is ready (used on Windows/Linux
 // when the app is launched via the nn:// protocol for the first time).
 let pendingNNLink: string | undefined = findNNLink(process.argv);
+
+sendNoReports();
 
 // only run a single instance
 if (!MAC_APP_STORE && !app.requestSingleInstanceLock()) {

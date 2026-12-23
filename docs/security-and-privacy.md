@@ -40,7 +40,9 @@ kept in. If you have set servers of your own, it is those instead.
 - syncing version history through Tor: the Tor network;
 - opening an exported HTML file in a browser: `app.notesnook.com`, for its style sheet.
 
-The app never looks for new versions of itself.
+The app never looks for new versions of itself. Nor does it send the reports of failed connections that a server can
+ask Chromium for, as Cloudflare does in front of Notesnook's. (Up to 3.4.15-1 it did, as the official app does: which
+of Notesnook's addresses failed, how and when, to Cloudflare. Nothing of your notes was in them.)
 
 ## What is on your computer
 
