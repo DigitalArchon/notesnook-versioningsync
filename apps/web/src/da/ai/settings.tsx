@@ -186,7 +186,7 @@ export const AIToolsSettings: SettingsGroup = {
       key: "da-mcp-http",
       title: "Also over HTTP",
       description: () =>
-        `For tools that can't start a program, such as Open WebUI. At http://127.0.0.1:${
+        `For tools that can't start a program, such as Jan and Open WebUI. At http://127.0.0.1:${
           useAIAccess.getState().httpPort
         }/mcp, on this computer only: other computers and web pages can't use it.`,
       onStateChange,

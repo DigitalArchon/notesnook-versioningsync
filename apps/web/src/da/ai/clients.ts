@@ -76,15 +76,28 @@ export const CLIENTS: Record<
       copy: [{ text: mcpServers(access) }]
     })
   },
+  // over HTTP: Jan from Flathub is shut off from this computer's programs
   jan: {
     name: "Jan",
-    setup: ({ command, key }) => ({
-      how: "In Settings, MCP Servers, Add MCP Server, choose STDIO, leave the arguments empty, and fill in:",
+    isHttp: true,
+    setup: ({ url, key }) => ({
+      how: "In Jan's Settings, MCP Servers, choose Add MCP Server, press the {···} button at the top right of that window, paste this and save. A green dot beside Notesnook in the list means Jan is connected:",
       copy: [
-        { label: "Command", text: command },
-        { label: "Env: name", text: KEY },
-        { label: "Env: value", text: key }
-      ]
+        {
+          text: JSON.stringify(
+            {
+              notesnook: {
+                type: "http",
+                url,
+                headers: { Authorization: `Bearer ${key}` }
+              }
+            },
+            null,
+            2
+          )
+        }
+      ],
+      note: "On the same page, set Tool call timeout to 90 seconds. With Jan's own 30, it tells the AI a change has failed while you are still reading what it asks for."
     })
   },
   "lm-studio": {
@@ -144,7 +157,7 @@ export const CLIENTS: Record<
           text: `Authorization: Bearer ${access.key}`
         }
       ],
-      note: 'The HTTP address only answers with "Also over HTTP" on.'
+      note: 'A tool installed as a Flatpak or Snap usually needs HTTP. That address only answers with "Also over HTTP" on.'
     })
   }
 };
