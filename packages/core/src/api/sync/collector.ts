@@ -29,6 +29,7 @@ import {
   KeyVersion
 } from "./types.js";
 import { Item, MaybeDeletedItem } from "../../types.js";
+import { localOnlyNotes } from "../../da/history-events.js";
 import { recordSent } from "../../da/version-saves.js";
 
 class Collector {
@@ -64,19 +65,33 @@ class Collector {
       const collection = this.db[collectionKey].collection;
       for await (const chunk of collection.unsynced(chunkSize, isForceSync)) {
         const modified = chunk.map((i) => [i.id, i.dateModified] as const);
-        // DA fork: by these dates the user's other computers know a version
-        await recordSent(this.db, chunk);
-        const { ids, items: syncableItems } = filterSyncableItems(chunk);
+        // Also protect rows written by older clients without localOnly.
+        const revision = this.db.notes.syncRevision;
+        const parents = chunk.map(noteReferences);
+        const local = await localOnlyNotes(this.db, [
+          ...new Set(parents.flat())
+        ]);
+        const outgoing = chunk.map((item, index) =>
+          parents[index].some((id) => local.has(id))
+            ? { ...item, localOnly: true }
+            : item
+        );
+        await recordSent(this.db, outgoing);
+        const { ids, items: syncableItems } = filterSyncableItems(outgoing);
         if (!ids.length) continue;
         const ciphers = await this.db
           .storage()
           .encryptMulti(key.key, syncableItems);
+        // A switch made during preparation invalidates this entire batch.
+        // Leave it unsynced so the next pass picks up the new flags.
+        if (revision !== this.db.notes.syncRevision) continue;
         const items = toSyncItem(ids, ciphers, key.version);
         this.logger.debug(
           `Collected ${items.length} items for type ${itemType}`,
           { ids }
         );
         yield { items, type: itemType, count: items.length };
+        if (revision !== this.db.notes.syncRevision) continue;
 
         await this.db
           .sql()
@@ -127,6 +142,18 @@ function toSyncItem(
     items.push(cipher);
   }
   return items;
+}
+
+function noteReferences(item: MaybeDeletedItem<Item>): string[] {
+  if (item.deleted) return [];
+  if (item.type === "note" || item.type === "trash") return [item.id];
+  if (item.type === "tiptap" || item.type === "tiny") return [item.noteId];
+  if (item.type === "relation")
+    return [
+      ...(item.fromType === "note" ? [item.fromId] : []),
+      ...(item.toType === "note" ? [item.toId] : [])
+    ];
+  return [];
 }
 
 function filterSyncableItems(items: MaybeDeletedItem<Item>[]): {

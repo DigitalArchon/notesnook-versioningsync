@@ -154,7 +154,11 @@ export class FileStorage {
     }
   }
 
-  async queueUploads(files: DownloadableFile[], groupId: string) {
+  async queueUploads(
+    files: DownloadableFile[],
+    groupId: string,
+    shouldUpload?: (filename: string) => Promise<boolean>
+  ) {
     try {
       let current = 0;
       const token = await this.tokenManager.getAccessToken();
@@ -181,11 +185,13 @@ export class FileStorage {
             filename: file.filename,
             groupId
           });
-          await file.operation;
+          await upload.operation;
           continue;
         }
 
         const { filename, chunkSize } = file;
+        if (shouldUpload && !(await shouldUpload(filename))) continue;
+        if (!group.has(filename)) continue;
         let error = null;
         const url = `${hosts.API_HOST}/s3?name=${filename}`;
         const { execute, cancel } = this.fs.uploadFile(filename, {

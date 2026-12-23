@@ -478,7 +478,27 @@ export class Attachments implements ICollection {
 
   get pending() {
     return this.collection.createFilter<Attachment>(
-      (qb) => qb.where(isFalse("dateUploaded")).where(isFalse("deleted")),
+      (qb) =>
+        qb
+          .where(isFalse("dateUploaded"))
+          .where(isFalse("deleted"))
+          // New files may still be waiting for their first editor save.
+          // A shared file is eligible once any syncing note references it.
+          .where(
+            "id",
+            "in",
+            this.db
+              .sql()
+              .selectFrom("relations as r")
+              .innerJoin("notes as n", "n.id", "r.fromId")
+              .where("r.fromType", "==", "note")
+              .where("r.toType", "==", "attachment")
+              .where("r.deleted", "is not", true)
+              .where("n.deleted", "is not", true)
+              .where("n.localOnly", "is not", true)
+              .select("r.toId")
+              .$castTo<{ toId: string }>()
+          ),
       this.db.options?.batchSize
     );
   }

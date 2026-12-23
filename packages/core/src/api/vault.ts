@@ -110,6 +110,19 @@ export default class Vault {
     return !!this.vaultPassword;
   }
 
+  /** Ordinary sync has committed a vault update. Invalidate the open editors
+   * before the next operation can use their old view of the vault. */
+  async vaultMerged() {
+    if (!this.unlocked) return;
+    const key = await this.getKey();
+    if (this.unlocked && this.openedKey !== key?.cipher) await this.lock();
+  }
+
+  async resumeEdits(ids: string[]) {
+    if (this.unlocked && this.kept.size)
+      await this.saveKept(ids.filter((id) => this.kept.has(id)));
+  }
+
   async create(password: string) {
     const vaultKey = await this.getKey();
     if (!vaultKey || !isCipher(vaultKey)) {
@@ -149,8 +162,8 @@ export default class Vault {
   }
 
   /** DA fork: whether what was typed last waits for the vault to be unlocked. */
-  hasKeptEdit(noteId: string) {
-    return this.kept.has(noteId);
+  hasKeptEdit(noteId?: string) {
+    return noteId === undefined ? this.kept.size > 0 : this.kept.has(noteId);
   }
 
   private keep(edit: KeptEdit) {
@@ -168,6 +181,8 @@ export default class Vault {
   private async saveKept(noteIds = [...this.kept.keys()], editedAt?: number) {
     for (const id of noteIds) {
       const latest = editedAt ?? (await this.lastEdited(id));
+      // Trash is reversible. Keep these drafts until restore or permanent deletion.
+      if (await this.db.notes.trashed(id)) continue;
       const edits = this.kept.get(id) || [];
       this.kept.delete(id);
       for (const edit of edits) {
@@ -215,7 +230,6 @@ export default class Vault {
       const relations = await this.db.relations.from(vault, "note").get();
       for (const { toId: noteId } of relations) {
         await this.unlockNote(noteId, password, true);
-        await this.db.relations.unlink(vault, { id: noteId, type: "note" });
       }
     }
   }
@@ -253,7 +267,6 @@ export default class Vault {
    */
   async add(noteId: string) {
     await this.lockNote({ id: noteId });
-    await this.db.noteHistory.clearSessions(noteId);
   }
 
   /**
@@ -262,8 +275,6 @@ export default class Vault {
   async remove(noteId: string, password: string) {
     const editedAt = await this.lastEdited(noteId);
     await this.unlockNote(noteId, password, true);
-
-    await this.db.relations.to({ id: noteId, type: "note" }, "vault").unlink();
     // DA fork: what was typed before the vault locked goes along
     await this.saveKept([noteId], editedAt);
   }
@@ -459,11 +470,10 @@ export default class Vault {
     const { id, content, sessionId } = item;
     let { type, data } = content || {};
 
-    const locked = await this.db.relations.from(vault, "note").has(id);
-
-    // Case: when note is being newly locked
-    if (!locked && (!data || !type)) {
-      const rawContent = await this.db.content.findByNoteId(id);
+    const adding = !content;
+    const source = adding ? await this.db.content.findByNoteId(id) : undefined;
+    if (adding) {
+      const rawContent = source;
       if (rawContent?.locked) {
         await this.db.relations.add(vault, {
           id,
@@ -492,6 +502,15 @@ export default class Vault {
       const key = (await tx.vaults.default())?.key;
       if (key?.cipher !== openedKey) throw new KeyChangedError();
       const current = encrypted && (await tx.content.findByNoteId(id));
+      if (!(await tx.notes.collection.get(id)))
+        throw new Error("The note was deleted.");
+      if (
+        adding &&
+        (current?.id !== source?.id ||
+          current?.data !== source?.data ||
+          current?.dateEdited !== source?.dateEdited)
+      )
+        throw new Error("The note changed while locking. Try again.");
       if (current?.locked && current.data.cipher !== this.opened.get(id))
         throw new UnknownTextError(current.data);
 
@@ -514,6 +533,7 @@ export default class Vault {
         id,
         type: "note"
       });
+      if (adding) await tx.noteHistory.clearSessions(id);
     });
     if (encrypted) this.opened.set(id, encrypted.cipher);
 
@@ -534,7 +554,8 @@ export default class Vault {
     }
     const decryptedContent = await this.decryptContent(content, password);
 
-    if (await this.db.content.preProcess(decryptedContent)) {
+    const processed = await this.db.content.preProcess(decryptedContent);
+    if (processed && !perm) {
       if (!password) password = await this.getVaultPassword();
       const encrypted = await this.encrypt(decryptedContent, password);
       await this.db.transaction(async (tx) => {
@@ -553,15 +574,21 @@ export default class Vault {
     }
 
     if (perm) {
-      await this.db.relations
-        .to({ id: noteId, type: "note" }, "vault")
-        .unlink();
-      await this.db.notes.add({
-        id: noteId,
-        contentId: content.id,
-        content: decryptedContent
+      await this.db.transaction(async (tx) => {
+        const latest = await tx.content.findByNoteId(noteId);
+        if (
+          !latest?.locked ||
+          latest.id !== content.id ||
+          latest.data.cipher !== content.data.cipher
+        )
+          throw new Error("The note changed while unlocking. Try again.");
+        await tx.relations.to({ id: noteId, type: "note" }, "vault").unlink();
+        await tx.notes.add({
+          id: noteId,
+          contentId: content.id,
+          content: decryptedContent
+        });
       });
-      // await this.db.content.add({ id: note.contentId, data: content });
       return;
     }
 

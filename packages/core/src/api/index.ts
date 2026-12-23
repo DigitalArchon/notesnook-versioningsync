@@ -348,6 +348,7 @@ class Database {
   }
 
   async reset() {
+    this.eventManager.publish("da:beforeReset");
     await this.storage().clear();
 
     await dropTriggers(this.sql());

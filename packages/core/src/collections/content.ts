@@ -192,7 +192,9 @@ export class Content implements ICollection {
         dateEdited: content.dateEdited || Date.now(),
         dateCreated: content.dateCreated || Date.now(),
         dateModified: Date.now(),
-        localOnly: !!content.localOnly,
+        localOnly:
+          content.localOnly ??
+          !!(await this.db.notes.collection.get(content.noteId))?.localOnly,
 
         conflicted: content.conflicted,
         dateResolved: content.dateResolved,

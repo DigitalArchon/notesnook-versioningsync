@@ -160,6 +160,7 @@ export class Sync {
   private conflictedNoteIds: string[] = [];
   private uncachedAttachments: DownloadableFile[] = [];
   private receivedHistory;
+  private cancelled = 0;
 
   constructor(private readonly db: Database) {
     this.receivedHistory = new ReceivedHistory(db);
@@ -169,20 +170,22 @@ export class Sync {
     this.devices = new SyncDevices(db.kv, db.tokenManager);
 
     db.eventManager.subscribe(EVENTS.userLoggedOut, async () => {
-      await this.connection?.stop();
+      await this.cancel();
       this.autoSync.stop();
     });
   }
 
   async start(options: SyncOptions) {
+    const run = this.cancelled;
     await this.createConnection(options);
+    if (run !== this.cancelled) return;
     if (!this.connection) return;
 
     if (!(await checkSyncStatus(this.db.eventManager, SYNC_CHECK_IDS.sync))) {
       await this.connection.stop();
       return;
     }
-    if (!(await this.db.user.getUser())) return;
+    if (!(await this.db.user.getUser()) || run !== this.cancelled) return;
 
     this.logger.info("Starting sync", options);
 
@@ -193,10 +196,12 @@ export class Sync {
     });
 
     const { deviceId } = await this.init(options.force);
+    if (run !== this.cancelled) return;
     this.logger.info("Initialized sync", { deviceId });
 
     if (options.type === "fetch" || options.type === "full") {
       await this.fetch(deviceId, options);
+      if (run !== this.cancelled) return;
       this.logger.info("Data fetched");
     }
 
@@ -206,6 +211,7 @@ export class Sync {
     )
       this.logger.info("New data sent");
 
+    if (run !== this.cancelled) return;
     await this.stop(options);
 
     if (
@@ -277,13 +283,19 @@ export class Sync {
   }
 
   async send(deviceId: string, isForceSync?: boolean) {
+    const run = this.cancelled;
     await this.uploadAttachments();
+    if (run !== this.cancelled) return false;
+    const revision = this.db.notes.syncRevision;
 
     let done = 0;
     let total = 0;
     for await (const item of this.collector.collect(100, isForceSync)) {
+      if (run !== this.cancelled) return false;
+      if (revision !== this.db.notes.syncRevision) break;
       total += item.items.length;
-      const result = await this.pushItem(deviceId, item);
+      const result = await this.pushItem(deviceId, item, run, revision);
+      if (run !== this.cancelled) return false;
       this.logger.info(`Batch sent for type ${item.type}`, {
         result,
         length: item.items.length,
@@ -308,7 +320,7 @@ export class Sync {
       throw new Error(
         `Failed to send all items. Sent ${done} out of ${total}.`
       );
-    if (total === 0) return false;
+    if (total === 0 || run !== this.cancelled) return false;
     await this.connection?.send("PushCompletedV2", deviceId);
     return true;
   }
@@ -346,6 +358,7 @@ export class Sync {
   }
 
   async cancel() {
+    this.cancelled++;
     this.logger.info("Sync canceled");
     await this.connection?.stop();
   }
@@ -354,7 +367,9 @@ export class Sync {
    * @private
    */
   async uploadAttachments() {
+    const run = this.cancelled;
     const attachments = await this.db.attachments.pending.items();
+    if (run !== this.cancelled) return;
     this.logger.info("Uploading attachments...", { total: attachments.length });
 
     await this.db.fs().queueUploads(
@@ -362,7 +377,13 @@ export class Sync {
         filename: a.hash,
         chunkSize: a.chunkSize
       })),
-      "sync-uploads"
+      "sync-uploads",
+      async (hash) =>
+        run === this.cancelled &&
+        !!(await this.db.attachments.pending.find((eb) =>
+          eb("hash", "==", hash)
+        )) &&
+        run === this.cancelled
     );
   }
 
@@ -488,6 +509,13 @@ export class Sync {
       }
       return items;
     });
+    if (itemType === "vault") await this.db.vault.vaultMerged();
+    if (itemType === "note")
+      await this.db.vault.resumeEdits(
+        items.flatMap((item) =>
+          item && !item.deleted && item.type === "note" ? [item.id] : []
+        )
+      );
     await this.receivedHistory.save();
 
     if (itemType === "note" || itemType === "content") {
@@ -513,8 +541,15 @@ export class Sync {
     });
   }
 
-  private async pushItem(deviceId: string, item: SyncTransferItem) {
+  private async pushItem(
+    deviceId: string,
+    item: SyncTransferItem,
+    run: number,
+    revision: number
+  ) {
     await this.checkConnection();
+    if (run !== this.cancelled || revision !== this.db.notes.syncRevision)
+      return false;
     return (await this.connection?.invoke("PushItems", deviceId, item)) === 1;
   }
 

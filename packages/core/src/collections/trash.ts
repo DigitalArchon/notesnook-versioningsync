@@ -210,6 +210,7 @@ export default class Trash {
           deleteItems(this.userDeletedCache.notes, ...noteIds);
         });
       });
+      await this.db.vault.resumeEdits(noteIds);
     }
 
     if (notebookIds.length > 0) {

@@ -78,7 +78,9 @@ export class Notes implements ICollection {
   }
 
   async add(
-    item: Partial<Note & { content: NoteContent<false>; sessionId: string }>
+    item: Partial<Note & { content: NoteContent<false>; sessionId: string }>,
+    // Optional for editor writes which may have waited behind another save.
+    editorCurrent?: () => boolean
   ): Promise<string> {
     if (item.remote)
       throw new Error("Please use db.notes.merge to merge remote notes.");
@@ -122,6 +124,16 @@ export class Notes implements ICollection {
     }
 
     await this.db.transaction(async (tx) => {
+      if (editorCurrent) {
+        if (!editorCurrent() || (item.id && !(await tx.notes.note(id))))
+          throw new Error("The note is no longer open for editing.");
+        if (
+          preparedContent &&
+          item.id &&
+          (await tx.content.findByNoteId(id))?.locked
+        )
+          throw new Error("The note was locked while saving. Unlock it first.");
+      }
       let contentId = item.contentId;
       let dateEdited = preparedContent?.dateEdited || item.dateEdited;
       const headline = preparedContent?.headline ?? item.headline;
@@ -220,6 +232,8 @@ export class Notes implements ICollection {
         });
       }
 
+      if (isUpdating && item.localOnly !== undefined)
+        tx.afterCommit(() => this.syncChanges++);
       if (item.sessionId && typeof item.title === "string") {
         await tx.noteHistory.add(item.sessionId, {
           title: item.title,
@@ -379,10 +393,34 @@ export class Notes implements ICollection {
   readonly(state: boolean, ...ids: string[]) {
     return this.collection.update(ids, { readonly: state });
   }
+  /** Invalidates outgoing snapshots while a per-note sync setting changes. */
+  private syncChanges = 0;
+  get syncRevision() {
+    return this.syncChanges;
+  }
+
   async localOnly(state: boolean, ...ids: string[]) {
     await this.db.transaction(async (tx) => {
+      tx.afterCommit(() => this.syncChanges++);
       await tx.notes.collection.update(ids, { localOnly: state });
       await tx.content.updateByNoteId({ localOnly: state }, ...ids);
+      // The collector sends deletion notices for links to a local note.
+      // Reconsider those links in both directions when its setting changes.
+      for (let i = 0; i < ids.length; i += 100) {
+        const batch = ids.slice(i, i + 100);
+        await tx
+          .sql()
+          .updateTable("relations")
+          .set({ synced: false, dateModified: Date.now() })
+          .where(isFalse("deleted"))
+          .where((eb) =>
+            eb.or([
+              eb.and([eb("fromType", "==", "note"), eb("fromId", "in", batch)]),
+              eb.and([eb("toType", "==", "note"), eb("toId", "in", batch)])
+            ])
+          )
+          .execute();
+      }
     });
   }
   spellcheck(state: boolean, ...ids: string[]) {

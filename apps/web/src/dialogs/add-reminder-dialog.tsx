@@ -212,6 +212,7 @@ export const AddReminderDialog = DialogManager.register(
 
             const id = await db.reminders.add({
               id: reminder?.id,
+              localOnly: note?.localOnly || reminder?.localOnly,
               recurringMode,
               mode,
               priority,
