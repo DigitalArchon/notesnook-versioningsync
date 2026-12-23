@@ -23,6 +23,7 @@ import { getId } from "../utils/id.js";
 import { Note } from "../types.js";
 import { AccessLevel, AccessProfile, NoteAccess } from "./access.js";
 import { markdownToHtml } from "./markdown.js";
+import { noteToMarkdown, rewriteNote } from "./note-rewrite.js";
 import { isInHistory } from "./received-history.js";
 
 const MAX_NOTES = 20;
@@ -459,7 +460,8 @@ export class NoteTools {
   ): Promise<ToolResult> {
     const note = await this.note(noteId, "write");
     const original = await this.db.content.findByNoteId(noteId);
-    const before = await this.markdown(note);
+    const data = original?.data || "";
+    const before = await noteToMarkdown(data);
     if (
       kind === "update" &&
       (await this.db.relations.from(note, "attachment").count())
@@ -468,11 +470,16 @@ export class NoteTools {
         "This note has pictures or files, which replacing its text would lose. Use append_to_note, or ask the user to edit it."
       );
     const title = newTitle?.slice(0, MAX_TITLE) || note.title;
-    const after = kind === "append" ? `${before.trimEnd()}\n\n${body}` : body;
     const previousTitle = title === note.title ? undefined : note.title;
+    const html =
+      kind === "append"
+        ? data + markdownToHtml(body)
+        : (await rewriteNote(data, body)) || "<p></p>";
+    if (html === data && previousTitle === undefined)
+      return { text: `"${title}" reads like that already.` };
+    // what the note will be, not only what the tool wrote
+    const after = await noteToMarkdown(html);
     await this.allowed({ kind, noteId, title, previousTitle, before, after });
-
-    const added = markdownToHtml(body);
     await this.db.transaction(async (tx) => {
       const profile = this.currentProfile();
       const access = new NoteAccess(tx, profile);
@@ -510,13 +517,7 @@ export class NoteTools {
         id: noteId,
         ...(kind === "update" && newTitle ? { title } : {}),
         sessionId: this.sessionId(),
-        content: {
-          type: "tiptap",
-          data:
-            kind === "append"
-              ? `${content?.data || ""}${added}`
-              : added || "<p></p>"
-        }
+        content: { type: "tiptap", data: html }
       });
       this.checkProfile(profile, noteId);
     });
@@ -604,11 +605,8 @@ export class NoteTools {
   }
 
   private async markdown(note: Note) {
-    const md = await this.db.notes.export(note.id, {
-      format: "md",
-      disableTemplate: true
-    });
-    return (md || "").trim();
+    const content = await this.db.content.findByNoteId(note.id);
+    return content && !content.locked ? noteToMarkdown(content.data) : "";
   }
 
   private async describe(note: Note) {

@@ -17,59 +17,102 @@ You should have received a copy of the GNU General Public License
 along with this program.  If not, see <http://www.gnu.org/licenses/>.
 */
 
+import { escapeHtml, inline } from "./markdown-inline.js";
+
+/** Pictures given with a text, by the name it uses for them: data URLs. */
+export type Pictures = ReadonlyMap<string, string>;
+
+/** A part of a text that stands on its own: a paragraph, a list, a table. */
+export type MarkdownBlock = {
+  /** The lines it is made of: from the first to before the last. */
+  from: number;
+  to: number;
+  html: string;
+};
+
 /**
  * Markdown to the HTML Notesnook's editor stores, for text that comes from AI
- * tools. All HTML in it is escaped and shown as text, links only go where a
- * link should, and pictures become links: nothing in a tool's answer can run
- * or load anything.
+ * tools and apps. HTML in it is escaped and shown as text (but for a few tags
+ * without attributes, such as <sup>), links only go where a link should, and
+ * pictures become links, unless they were given with the text: nothing in a
+ * tool's answer can run or load anything.
  */
-export function markdownToHtml(markdown: string): string {
-  return blocks(markdown.replace(/\r\n?/g, "\n").split("\n"));
+export function markdownToHtml(markdown: string, pictures?: Pictures): string {
+  return markdownBlocks(linesOf(markdown), pictures)
+    .map((block) => block.html)
+    .join("");
 }
 
-const LIST = /^(\s*)([-*+]|\d{1,9}[.)])\s+(.*)$/;
-const isNumber = (item: RegExpMatchArray) => /\d/.test(item[2]);
-const TASK = /^\[([ xX])\]\s+(.*)$/;
+export const linesOf = (text: string) =>
+  text
+    .replace(/\r\n?/g, "\n")
+    .replace(/\u0000/g, "\ufffd")
+    .split("\n");
 
-function blocks(lines: string[]): string {
-  let html = "";
+const ITEM = /^(\s*)([-*+]|\d{1,9}[.)])(?:\s+(.*))?$/;
+const TASK = /^\[([ xX])\](?:\s+(.*))?$/;
+const FENCE = /^\s*(`{3,}|~{3,})\s*([^`]*)$/;
+const isNumber = (item: RegExpMatchArray) => /\d/.test(item[2]);
+/** Quotes and lists inside one another, further than anyone means them. */
+const DEEPEST = 20;
+
+export function markdownBlocks(
+  lines: string[],
+  pictures?: Pictures,
+  depth = 0
+): MarkdownBlock[] {
+  const result: MarkdownBlock[] = [];
+  const inside = (lines: string[]) =>
+    markdownBlocks(lines, pictures, depth + 1)
+      .map((block) => block.html)
+      .join("");
+  const mayNest = depth < DEEPEST;
+
   for (let i = 0; i < lines.length; ) {
+    const from = i;
+    const add = (html: string) =>
+      void result.push({ from, to: Math.min(i, lines.length), html });
     const line = lines[i];
     if (!line.trim()) {
       i++;
       continue;
     }
 
-    const fence = line.match(/^\s*(`{3,}|~{3,})\s*([\w+#-]*)/);
+    const fence = line.match(FENCE);
     if (fence) {
       const code: string[] = [];
-      for (i++; i < lines.length && !lines[i].trim().startsWith(fence[1]); i++)
+      for (i++; i < lines.length && !closes(lines[i], fence[1]); i++)
         code.push(lines[i]);
       i++;
-      const language = fence[2] ? ` class="language-${escape(fence[2])}"` : "";
-      html += `<pre${language}><code>${escape(code.join("\n"))}</code></pre>`;
+      const [, language] = fence[2].match(/^([\w+#-]+)/) || [];
+      add(
+        `<pre${
+          language ? ` class="language-${escapeHtml(language)}"` : ""
+        }><code>${escapeHtml(code.join("\n"))}</code></pre>`
+      );
       continue;
     }
 
-    const heading = line.match(/^\s{0,3}(#{1,6})\s+(.*?)\s*#*\s*$/);
+    const heading = line.match(/^\s{0,3}(#{1,6})(?:\s+(.*))?$/);
     if (heading) {
       const level = heading[1].length;
-      html += `<h${level}>${inline(heading[2])}</h${level}>`;
+      const text = (heading[2] || "").trimEnd().replace(/(^|\s)#+$/, "");
       i++;
+      add(`<h${level}>${inline(text.trim())}</h${level}>`);
       continue;
     }
 
-    if (/^\s{0,3}([-*_])(\s*\1){2,}\s*$/.test(line)) {
-      html += "<hr>";
+    if (isRule(line)) {
       i++;
+      add("<hr>");
       continue;
     }
 
-    if (/^\s{0,3}>/.test(line)) {
+    if (mayNest && isQuote(line)) {
       const quoted: string[] = [];
-      for (; i < lines.length && /^\s{0,3}>/.test(lines[i]); i++)
+      for (; i < lines.length && isQuote(lines[i]); i++)
         quoted.push(lines[i].replace(/^\s{0,3}> ?/, ""));
-      html += `<blockquote>${blocks(quoted)}</blockquote>`;
+      add(`<blockquote>${inside(quoted) || "<p></p>"}</blockquote>`);
       continue;
     }
 
@@ -77,89 +120,170 @@ function blocks(lines: string[]): string {
       const rows = [cells(line)];
       for (i += 2; i < lines.length && lines[i].includes("|"); i++)
         rows.push(cells(lines[i]));
-      html += table(rows);
+      add(table(rows));
       continue;
     }
 
-    if (LIST.test(line)) {
+    const first = mayNest && line.match(ITEM);
+    if (first) {
       const items: string[] = [];
-      const indent = line.match(LIST)![1].length;
-      const numbered = isNumber(line.match(LIST)!);
+      const indent = first[1].length;
       for (; i < lines.length; i++) {
         const next = lines[i];
         if (!next.trim()) {
-          // an empty line ends a list, unless the next goes on with it
-          const after = lines[i + 1] || "";
-          if (!LIST.test(after) && !/^\s{2,}\S/.test(after)) break;
+          // an empty line ends a list, unless what follows goes on with it
+          let after = i + 1;
+          while (after < lines.length && !lines[after].trim()) after++;
+          if (!(lines[after]?.search(/\S/) >= indent + 2)) {
+            const item = lines[after]?.match(ITEM);
+            if (item?.[1].length !== indent) break;
+          }
+          for (; i < after; i++) items.push("");
+          i--;
           continue;
         }
-        const item = next.match(LIST);
+        const item = next.match(ITEM);
         if (!item && !/^\s/.test(next)) break;
         if (item && item[1].length < indent) break;
         // a numbered list after a bulleted one is another list
-        if (item && item[1].length === indent && isNumber(item) !== numbered)
+        if (
+          item &&
+          item[1].length === indent &&
+          isNumber(item) !== isNumber(first)
+        )
           break;
-        items.push(next.slice(indent));
+        items.push(next.slice(Math.min(indent, next.search(/\S/))));
       }
-      html += list(items);
+      add(list(items, inside, pictures));
       continue;
     }
 
     const paragraph: string[] = [];
+    let level = 0;
     for (; i < lines.length && lines[i].trim(); i++) {
-      if (paragraph.length && startsBlock(lines[i])) break;
+      if (paragraph.length) {
+        const under = lines[i].match(/^\s{0,3}(=+|-+)\s*$/);
+        if (under) {
+          level = under[1][0] === "=" ? 1 : 2;
+          i++;
+          break;
+        }
+        if (startsBlock(lines[i], lines[i + 1], mayNest)) break;
+      }
       paragraph.push(lines[i].trim());
     }
-    html += `<p>${paragraph.map(inline).join("<br>")}</p>`;
+    const text = paragraph.join("\n");
+    add(
+      level
+        ? `<h${level}>${inline(text)}</h${level}>`
+        : paragraphs(text, pictures)
+    );
   }
-  return html;
+  return result;
 }
 
-const startsBlock = (line: string) =>
-  LIST.test(line) || /^\s{0,3}(#{1,6}\s|>|`{3}|~{3})/.test(line);
+const closes = (line: string, fence: string) => {
+  const end = line.trim();
+  return (
+    end.length >= fence.length && [...end].every((char) => char === fence[0])
+  );
+};
+const isQuote = (line: string) => /^\s{0,3}>/.test(line);
+function isRule(line: string) {
+  const marks = line.replace(/\s/g, "");
+  return (
+    marks.length > 2 && /^(-+|\*+|_+)$/.test(marks) && !/^\s{4}/.test(line)
+  );
+}
+
+/** Whether a line ends the paragraph before it, without an empty one between. */
+function startsBlock(line: string, next: string | undefined, mayNest = true) {
+  if (
+    /^\s{0,3}#{1,6}\s/.test(line) ||
+    FENCE.test(line) ||
+    isRule(line) ||
+    (line.includes("|") && isDelimiterRow(next))
+  )
+    return true;
+  if (!mayNest) return false;
+  const item = line.match(ITEM);
+  // "1984. It was a good year." at the start of a line is no list
+  return (
+    isQuote(line) ||
+    (!!item?.[3] && (!isNumber(item) || parseInt(item[2]) === 1))
+  );
+}
 
 /** Items from the same depth; what is indented under one belongs to it. */
-function list(lines: string[]): string {
+function list(
+  lines: string[],
+  inside: (lines: string[]) => string,
+  pictures?: Pictures
+): string {
   const items: { text: string; under: string[] }[] = [];
-  const first = lines[0].match(LIST)!;
-  const isOrdered = isNumber(first);
+  const first = lines[0].match(ITEM)!;
   for (const line of lines) {
-    const item = line.match(LIST);
-    if (item && !item[1].length) items.push({ text: item[3], under: [] });
-    else items[items.length - 1]?.under.push(line.replace(/^( {1,4}|\t)/, ""));
+    const item = line.match(ITEM);
+    if (item && !item[1].length) items.push({ text: item[3] || "", under: [] });
+    else items[items.length - 1].under.push(line);
   }
   const isTasks = items.every((item) => TASK.test(item.text));
   const body = items.map(({ text, under }) => {
-    const nested = under.length ? blocks(dedent(under)) : "";
-    if (!isTasks) return `<li><p>${inline(text)}</p>${nested}</li>`;
-    const [, mark, rest] = text.match(TASK)!;
+    const [, mark, rest] = (isTasks && text.match(TASK)) || [];
+    // what goes on right below belongs to the item's own paragraph
+    const own = [isTasks ? rest || "" : text];
+    let more = 0;
+    while (
+      under[more]?.trim() &&
+      !startsBlock(under[more].trim(), under[more + 1])
+    )
+      own.push(under[more++].trim());
+    under.splice(0, more);
+    const [head] = own;
+    // code or a heading in the item's own line
+    const starts =
+      !isTasks && (FENCE.test(head) || /^#{1,6}\s/.test(head) || isQuote(head));
+    const content = starts
+      ? inside([...own, ...dedent(under)])
+      : (paragraphs(own.join("\n"), pictures) || "<p></p>") +
+        inside(dedent(under));
+    if (!isTasks) return `<li>${content}</li>`;
     const checked = mark === " " ? "" : " checked";
-    return `<li class="simple-checklist--item${checked}"><p>${inline(
-      rest
-    )}</p>${nested}</li>`;
+    return `<li class="simple-checklist--item${checked}">${content}</li>`;
   });
   if (isTasks) return `<ul class="simple-checklist">${body.join("")}</ul>`;
-  const tag = isOrdered ? "ol" : "ul";
-  return `<${tag}>${body.join("")}</${tag}>`;
+  if (!isNumber(first)) return `<ul>${body.join("")}</ul>`;
+  const start = parseInt(first[2]);
+  return `<ol${start === 1 ? "" : ` start="${start}"`}>${body.join("")}</ol>`;
 }
 
 function dedent(lines: string[]) {
-  const depth = Math.min(
-    ...lines.filter((l) => l.trim()).map((l) => l.match(/^\s*/)![0].length)
+  const depth = lines.reduce(
+    (least, line) => (line.trim() ? Math.min(least, line.search(/\S/)) : least),
+    Infinity
   );
   return lines.map((line) => line.slice(depth));
 }
 
-const isDelimiterRow = (line = "") =>
-  line.includes("-") &&
-  /^\s*\|?(\s*:?-+:?\s*\|)*\s*:?-+:?\s*\|?\s*$/.test(line);
+function cells(row: string) {
+  const found: string[] = [];
+  let cell = "";
+  const text = row.trim().replace(/^\|/, "");
+  for (let i = 0; i < text.length; i++) {
+    if (text[i] === "\\" && i + 1 < text.length) {
+      // "\|" is a bar in the cell; any other escape is for later
+      cell += text[++i] === "|" ? "|" : `\\${text[i]}`;
+    } else if (text[i] === "|") {
+      found.push(cell.trim());
+      cell = "";
+    } else cell += text[i];
+  }
+  if (cell.trim() || !found.length) found.push(cell.trim());
+  return found;
+}
 
-const cells = (row: string) =>
-  row
-    .trim()
-    .replace(/^\||\|$/g, "")
-    .split(/(?<!\\)\|/)
-    .map((cell) => cell.trim().replace(/\\\|/g, "|"));
+const isDelimiterRow = (line = "") =>
+  line.includes("-") && cells(line).every((cell) => /^:?-+:?$/.test(cell));
 
 function table([head, ...rows]: string[][]) {
   const row = (tag: string, values: string[]) =>
@@ -171,42 +295,26 @@ function table([head, ...rows]: string[][]) {
     .join("")}</tbody></table>`;
 }
 
-function inline(text: string): string {
-  // code first, and set aside: nothing in it is Markdown
-  const code: string[] = [];
-  let html = escape(
-    text.replace(/(`+)(.+?)\1/g, (_, _ticks, content) => {
-      code.push(content.trim());
-      return `\u0000${code.length - 1}\u0000`;
-    })
-  );
-  html = html
-    .replace(
-      /!?\[([^\]]*)\]\(\s*([^\s)]+)(?:\s+&quot;.*?&quot;)?\s*\)/g,
-      (all, label, url) =>
-        isSafeLink(url)
-          ? `<a href="${url}" target="_blank" rel="noopener noreferrer nofollow">${
-              label || url
-            }</a>`
-          : all
-    )
-    .replace(/(\*\*|__)(?=\S)(.+?)(?<=\S)\1/g, "<strong>$2</strong>")
-    .replace(/(?<![\w*])\*(?=\S)([^*]+?)(?<=\S)\*(?![\w*])/g, "<em>$1</em>")
-    .replace(/(?<![\w_])_(?=\S)([^_]+?)(?<=\S)_(?![\w_])/g, "<em>$1</em>")
-    .replace(/~~(?=\S)(.+?)(?<=\S)~~/g, "<s>$1</s>");
-  return html.replace(
-    // eslint-disable-next-line no-control-regex
-    /\u0000(\d+)\u0000/g,
-    (_, i) => `<code>${escape(code[+i])}</code>`
-  );
-}
+const PICTURE = /!\[([^\]\n]*)\]\(<?([^()<>\s]+)>?\)/g;
 
-const isSafeLink = (url: string) => /^(https?:\/\/|mailto:|nn:\/\/)/i.test(url);
-
-function escape(text: string) {
-  return text
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;");
+/** A paragraph, or more: pictures given with the text stand between its parts. */
+function paragraphs(text: string, pictures?: Pictures) {
+  let html = "";
+  let at = 0;
+  const paragraph = (part: string) => {
+    if (part.trim()) html += `<p>${inline(part.trim())}</p>`;
+  };
+  if (pictures?.size)
+    for (const match of text.matchAll(PICTURE)) {
+      const src = pictures.get(match[2]);
+      if (!src) continue;
+      paragraph(text.slice(at, match.index));
+      const name = escapeHtml(match[2]);
+      const alt = escapeHtml(match[1] || match[2]);
+      const [, mime] = src.match(/^data:([\w/+.-]+);/) || [];
+      html += `<img src="${src}" alt="${alt}" data-filename="${name}" data-mime="${mime}">`;
+      at = match.index! + match[0].length;
+    }
+  paragraph(text.slice(at));
+  return html;
 }
