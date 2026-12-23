@@ -28,9 +28,14 @@
 > - signed out, it doesn't check the connection with Notesnook's server;
 > - installing a theme doesn't send your user ID;
 > - a new vault password goes to all locked notes at once or to none. If it was changed on another device,
->   the vault locks here as soon as the app hears of it, and what you typed last is saved once you unlock it;
-> - logging out asks first when the backup you chose to make has failed, and a backup has only succeeded
->   once the disk or network share has taken all of it;
+>   the vault locks here as soon as the app hears of it, and what you typed last is saved once you unlock it.
+>   A note left with an earlier password gets the present one when you open it with the earlier one;
+> - logging out asks first when something isn't saved yet, or the backup you chose to make has failed;
+> - a backup has its final name only once the disk or network share has taken all of it;
+> - a file that only notes with *Sync off* use isn't uploaded, and a reminder made from such a note isn't
+>   synced either;
+> - a note deleted on another device while you were writing in it isn't brought back: you are offered a
+>   separate copy, with *Sync off*;
 > - restoring a version gives the text you were shown, even if another computer has changed it since, and
 >   a locked note stays locked;
 > - every unsaved edit in a very large note is marked as one, and saved when you close its tab;
