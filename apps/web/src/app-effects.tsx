@@ -63,6 +63,7 @@ export default function AppEffects() {
 
   useEffect(
     function initializeApp() {
+      saveBeforeClosing();
       initStore();
       initSettingStore();
 
@@ -73,7 +74,6 @@ export default function AppEffects() {
         await refreshNavItems();
         await updateLastSynced();
         await initUser();
-        saveBeforeClosing();
         await initAIAccess();
         answerAITools();
         await initHistorySync();

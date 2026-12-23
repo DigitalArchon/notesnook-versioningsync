@@ -63,7 +63,8 @@ export function getWindowControls(
       icon: WindowClose,
       hidden: hasNativeWindowControls || isFullscreen,
       enabled: true,
-      onClick: () => window.close()
+      // DA fork: closed by the page itself, the window couldn't save first
+      onClick: () => desktop?.window.close.mutate()
     }
   ];
 }

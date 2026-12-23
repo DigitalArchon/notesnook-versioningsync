@@ -32,6 +32,9 @@ export const windowRouter = t.router({
   minimze: t.procedure.mutation(() => {
     globalThis.window?.minimize();
   }),
+  close: t.procedure.mutation(() => {
+    globalThis.window?.close();
+  }),
   maximized: t.procedure.query(() => globalThis.window?.isMaximized()),
   fullscreen: t.procedure.query(() => globalThis.window?.isFullScreen()),
   onClose: t.procedure.subscription(() => {
