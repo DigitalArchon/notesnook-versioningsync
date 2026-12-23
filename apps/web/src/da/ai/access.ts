@@ -94,9 +94,13 @@ export async function initAIAccess() {
   const access =
     ((await db.kv().read("daAIAccess")) as AccessState | undefined) ||
     EMPTY_ACCESS;
-  const log =
+  const kept =
     ((await db.kv().read("daAIAccessLog")) as AccessLogEntry[] | undefined) ||
     [];
+  const log = kept.map(withTitlesOnly);
+  // earlier builds wrote down the beginning of each note's text too
+  if (JSON.stringify(log) !== JSON.stringify(kept))
+    await db.kv().write("daAIAccessLog", log);
   setState({ access, profiles: profilesOf(access), log });
   await refresh();
 
@@ -227,11 +231,19 @@ export const refuseWaiting = () =>
 
 // The log
 
+/** Which notes, never what is in them: a note can be locked later. */
+export const withTitlesOnly = <T extends Pick<AccessLogEntry, "notes">>(
+  entry: T
+): T => ({
+  ...entry,
+  notes: entry.notes.map(({ id, title }) => ({ id, title }))
+});
+
 export async function logAccess(entry: Omit<AccessLogEntry, "at">) {
-  const log = [{ ...entry, at: Date.now() }, ...getState().log].slice(
-    0,
-    LOG_LENGTH
-  );
+  const log = [
+    withTitlesOnly({ ...entry, at: Date.now() }),
+    ...getState().log
+  ].slice(0, LOG_LENGTH);
   setState({ log });
   await db.kv().write("daAIAccessLog", log);
 }

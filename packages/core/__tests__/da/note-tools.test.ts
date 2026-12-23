@@ -267,6 +267,12 @@ test("changes are asked about, and a no changes nothing", async () => {
     before: "About Trip.",
     after: "About Trip.\n\nMore"
   });
+  // a new title is something to be asked about too
+  expect(hooks.approve.mock.calls[0][0].previousTitle).toBeUndefined();
+  expect(hooks.approve.mock.calls[1][0]).toMatchObject({
+    title: "New",
+    previousTitle: "Trip"
+  });
   expect(await body(id)).toBe("<p>About Trip.</p>");
   expect(await db.notes.all.count()).toBe(1);
   expect(await db.noteHistory.get(id).count()).toBe(0);
@@ -384,6 +390,15 @@ test("new notes go only where the tool may write", async () => {
   expect(await db.notebooks.notes(open)).toEqual([id]);
   expect(await db.notebooks.notes(closed)).toEqual([]);
   expect(await body(id)).toBe("<p><strong>x</strong></p>");
+});
+
+test("the title that is asked about is the one the note gets", async () => {
+  const t = tools(profile("write", {}, true));
+  const title = "x".repeat(500);
+  await t.call("create_note", { title: `${title} and more`, markdown: "y" });
+  expect(hooks.approve.mock.calls[0][0].title).toBe(title);
+  const [note] = await db.notes.all.items();
+  expect(note.title).toBe(title);
 });
 
 test("nonsense from a tool is answered, not thrown", async () => {

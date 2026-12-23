@@ -81,7 +81,11 @@ export const ApprovalDialog = DialogManager.register(function ApprovalDialog({
       isOpen={true}
       width={640}
       title={`${tool} wants to ${what}`}
-      description={change.title}
+      description={
+        change.previousTitle === undefined
+          ? change.title
+          : `Its title "${change.previousTitle}" becomes "${change.title}"`
+      }
       onClose={() => onClose(false)}
       negativeButton={{
         text: `Refuse (${left})`,

@@ -40,8 +40,14 @@ type Request = {
   args?: Record<string, unknown>;
 };
 
-/** Answers what AI tools ask of the desktop part, once there are notes to give. */
+let isAnswering = false;
+/**
+ * Answers what AI tools ask of the desktop part, once there are notes to give.
+ * Once only: the app is built up again each time it is unlocked.
+ */
 export function answerAITools() {
+  if (isAnswering) return;
+  isAnswering = true;
   desktop?.da.mcp.requests.subscribe(undefined, {
     onData: async (request) => {
       try {

@@ -34,10 +34,14 @@ export type ProposedChange = {
   kind: "create" | "update" | "append";
   noteId?: string;
   title: string;
+  /** The note's present title, if the change gives it another. */
+  previousTitle?: string;
   notebook?: string;
   before: string;
   after: string;
 };
+
+const MAX_TITLE = 500;
 
 export type NoteToolsHooks = {
   /** The current tool binding. Missing if the tool was disabled or removed. */
@@ -252,7 +256,7 @@ export class NoteTools {
           return await this.listTags();
         case "create_note":
           return await this.create(
-            text(args.title, "title"),
+            text(args.title, "title").slice(0, MAX_TITLE),
             text(args.markdown, "markdown"),
             optional(args.notebook)
           );
@@ -423,7 +427,7 @@ export class NoteTools {
         throw new Refusal("Access to create notes changed.");
       this.checkProfile(current);
       const id = await tx.notes.add({
-        title: title.slice(0, 500),
+        title,
         sessionId: this.sessionId(),
         content: { type: "tiptap", data: html }
       });
@@ -451,9 +455,10 @@ export class NoteTools {
       throw new Refusal(
         "This note has pictures or files, which replacing its text would lose. Use append_to_note, or ask the user to edit it."
       );
-    const title = newTitle?.slice(0, 500) || note.title;
+    const title = newTitle?.slice(0, MAX_TITLE) || note.title;
     const after = kind === "append" ? `${before.trimEnd()}\n\n${body}` : body;
-    await this.allowed({ kind, noteId, title, before, after });
+    const previousTitle = title === note.title ? undefined : note.title;
+    await this.allowed({ kind, noteId, title, previousTitle, before, after });
 
     const added = markdownToHtml(body);
     await this.db.transaction(async (tx) => {
@@ -508,7 +513,7 @@ export class NoteTools {
       await this.db.notes.note(noteId),
       await this.db.content.findByNoteId(noteId)
     ])
-      if (item) this.db.eventManager.publish(EVENTS.syncItemMerged, item);
+      if (item) this.db.eventManager.publish(EVENTS.syncItemMerged, item, true);
     this.hooks.used(kind === "append" ? "added to" : "changed", [
       { id: noteId, title }
     ]);
