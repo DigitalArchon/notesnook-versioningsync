@@ -26,9 +26,12 @@
 > - theme updates are only looked for in the theme store, and applied only when you choose;
 > - signed out, it doesn't check the connection with Notesnook's server;
 > - installing a theme doesn't send your user ID;
-> - a new vault password goes to all locked notes at once or to none, and is the one used from then on;
-> - logging out asks first when the backup you chose to make has failed;
-> - restoring a version gives the text you were shown, even if another computer has changed it since;
+> - a new vault password goes to all locked notes at once or to none. If it was changed on another device,
+>   the vault locks here as soon as the app hears of it, and what you typed last is saved once you unlock it;
+> - logging out asks first when the backup you chose to make has failed, and a backup has only succeeded
+>   once the disk or network share has taken all of it;
+> - restoring a version gives the text you were shown, even if another computer has changed it since, and
+>   a locked note stays locked;
 > - every unsaved edit in a very large note is marked as one, and saved when you close its tab;
 > - spell-check dictionaries are fetched over HTTPS, from Notesnook's server and never from Google.
 >
