@@ -488,13 +488,19 @@ export async function logout() {
   const result = await showLogoutConfirmation();
   if (!result) return;
 
-  if (!(await useEditorStore.getState().flushPendingEdits())) {
-    showToast(
-      "error",
-      "Some changes are still unsaved. Save them or unlock the vault before signing out. Restore any edited notes from Trash first."
-    );
+  // DA fork: what can't be saved now would be gone, so that is for the user to
+  // decide: it may be for a vault or a note that doesn't exist any more
+  if (
+    !(await useEditorStore.getState().flushPendingEdits()) &&
+    !(await ConfirmDialog.show({
+      title: "Some changes aren't saved yet",
+      message:
+        "They are lost if you log out now. To keep them, go back and unlock the vault, or restore the note from the trash, so that they can be saved.",
+      negativeButtonText: "Go back",
+      positiveButtonText: "Log out and lose them"
+    }))
+  )
     return;
-  }
   if (result.checks?.backup) {
     try {
       // it tells of a failure by its result

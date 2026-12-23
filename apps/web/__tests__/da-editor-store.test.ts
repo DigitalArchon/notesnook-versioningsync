@@ -377,3 +377,36 @@ test("a delete for the previous note in this tab leaves the current note open", 
   expect(store.getActiveSession()?.id).toBe(active.id);
   expect(aboutToSave.has(active.id)).toBe(true);
 });
+
+/** A tab as it is after a restart: not loaded, and without a save state. */
+function openedBeforeRestart(isInHistory = false) {
+  const { store, tabId, id } = openNote(false, SaveState.Saved);
+  useEditorStore.setState((state) => {
+    const session = state.sessions.find((s) => s.id === id)! as any;
+    session.needsHydration = true;
+    delete session.saveState;
+    if (isInHistory)
+      state.tabs.find((tab) => tab.id === tabId)!.sessionId = "other";
+  });
+  return { store, id };
+}
+test.each([false, true])(
+  "a tab not looked at since a restart has nothing unsaved (in its history: %s)",
+  async (isInHistory) => {
+    const { store, id } = openedBeforeRestart(isInHistory);
+    expect(store.isEditing(id)).toBe(false);
+    expect(await store.flushPendingEdits("note")).toBe(true);
+    expect(await store.flushPendingEdits()).toBe(true);
+    expect(fake.saved).toEqual([]);
+  }
+);
+
+test("a note deleted elsewhere offers no copy if it had no unsaved changes", async () => {
+  await useEditorStore.getState().init();
+  openedBeforeRestart();
+  (fake.events.get(EVENTS.syncItemMerged) as (item: unknown) => void)({
+    id: "note",
+    deleted: true
+  });
+  expect(showToast).not.toHaveBeenCalled();
+});

@@ -228,6 +228,10 @@ const titles = new Map<
   }
 >();
 
+/** After a restart a tab has no save state, until it is looked at: all is saved. */
+const isUnsaved = ({ saveState }: { saveState?: SaveState }) =>
+  saveState !== undefined && saveState !== SaveState.Saved;
+
 function takeTitle(id: string) {
   const edit = titles.get(id);
   if (edit) {
@@ -284,10 +288,7 @@ class EditorStore extends BaseStore<EditorStore> {
   isEditing = (id: string) => {
     const session = this.getSession(id, ["default", "new"]);
     return (
-      !!session &&
-      (aboutToSave.has(id) ||
-        titles.has(id) ||
-        session.saveState !== SaveState.Saved)
+      !!session && (aboutToSave.has(id) || titles.has(id) || isUnsaved(session))
     );
   };
 
@@ -1278,7 +1279,7 @@ class EditorStore extends BaseStore<EditorStore> {
           (s) =>
             titles.has(s.id) ||
             aboutToSave.has(s.id) ||
-            (s.type === "default" && s.saveState !== SaveState.Saved) ||
+            (s.type === "default" && isUnsaved(s)) ||
             (s.type === "new" && !!s.content)
         )
       );
