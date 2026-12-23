@@ -43,6 +43,8 @@ const MOST_PICTURES = 200;
 const LARGEST_PICTURE = 10 * 1024 * 1024;
 const PICTURE_TYPES = ["image/png", "image/jpeg", "image/webp", "image/gif"];
 const MOST_TAGS = 20;
+/** The app that asked is told after 80 s that nothing was saved: it has to stay true. */
+const LONGEST_SAVE = 75_000;
 
 export type GivenPicture = { name: string; mime: string; data: string };
 
@@ -262,6 +264,7 @@ export class AppTools extends NoteTools {
   }
 
   private async save(args: Record<string, unknown>): Promise<ToolResult> {
+    const started = Date.now();
     const title = text(args.title, "title").slice(0, MAX_TITLE);
     const body = text(args.markdown, "markdown");
     const isLocal = args.sync === false;
@@ -272,7 +275,6 @@ export class AppTools extends NoteTools {
     const old = await this.replaceable(this.db, args.replaces, isLocal);
     const notebook = old ? undefined : await this.place(args.notebook);
     const pictures = await this.pictures(args.pictures);
-    const html = markdownToHtml(body, pictures) || "<p></p>";
 
     await this.allowed({
       kind: old ? "update" : "create",
@@ -282,7 +284,7 @@ export class AppTools extends NoteTools {
       before: old ? await this.markdown(old.note) : "",
       after: body
     });
-    const id = await this.db.transaction(async (tx) => {
+    const save = async (tx: Database, html: string) => {
       let id: string;
       let profile: AccessProfile;
       if (old) {
@@ -316,8 +318,14 @@ export class AppTools extends NoteTools {
         await tx.relations.add({ type: "tag", id: tag }, { type: "note", id });
       }
       this.checkProfile(profile, old && id);
+      if (Date.now() - started > LONGEST_SAVE)
+        throw new Error("Saving took too long, so nothing was saved.");
       return id;
-    });
+    };
+    const id = await this.withPictures(
+      markdownToHtml(body, pictures) || "<p></p>",
+      (html) => this.db.transaction((tx) => save(tx, html))
+    );
     if (old) await this.showInEditor(id);
 
     const note = (await this.db.notes.note(id)) as Note;
@@ -426,6 +434,40 @@ export class AppTools extends NoteTools {
       pictures.set(name, `data:${kept.mime};base64,${kept.data}`);
     }
     return pictures;
+  }
+
+  /**
+   * Keeps the pictures in `html` as attachments, then saves the text with links
+   * to them. Encrypting them takes a while and may need the user's key from the
+   * server: neither can be done while the notes are locked by a transaction.
+   */
+  private async withPictures<T>(
+    html: string,
+    save: (html: string) => Promise<T>
+  ): Promise<T> {
+    const before = Date.now();
+    const { content, links } = await this.db.content.prepare({
+      type: "tiptap",
+      noteId: "new",
+      data: html
+    });
+    try {
+      const kept = content.data as string;
+      if (/<img [^>]*src="data:/.test(kept))
+        throw new Error(
+          "Notesnook couldn't keep a picture, so nothing was saved."
+        );
+      return await save(kept);
+    } catch (e) {
+      // pictures nothing else has
+      for (const hash of new Set(links?.hashes)) {
+        const picture = await this.db.attachments.attachment(hash);
+        if (!picture || (picture.dateCreated || 0) < before) continue;
+        if (await this.db.relations.to(picture, "note").count()) continue;
+        await this.db.attachments.remove(hash, false);
+      }
+      throw e;
+    }
   }
 
   private isSignedIn = async () => !!(await this.db.user.getUser());

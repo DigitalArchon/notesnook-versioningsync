@@ -289,6 +289,63 @@ test("pictures: only ones Notesnook can keep, and nothing is saved without them"
   expect((await save([picture("a")])).isError).toBeFalsy();
 });
 
+test("pictures are kept before the notes are locked for saving, or not at all", async () => {
+  await loginFakeUser(db);
+  const save = (title: string) =>
+    ask("save_note", {
+      title,
+      markdown: "![x](a)",
+      pictures: [picture("a")]
+    });
+  const nothing = async () => {
+    expect(await db.notes.all.count()).toBe(0);
+    expect(await db.attachments.all.count()).toBe(0);
+  };
+
+  // the key may have to come from the server, with a token in the database
+  const key = db.user.getAttachmentsKey.bind(db.user);
+  const getKey = vi
+    .spyOn(db.user, "getAttachmentsKey")
+    .mockImplementation(async () => {
+      await db.kv().read("token");
+      return key();
+    });
+  vi.spyOn(db.fs(), "writeEncryptedBase64").mockRejectedValueOnce(
+    new Error("disk full")
+  );
+  await expect(save("A")).rejects.toThrow("couldn't keep a picture");
+  await nothing();
+
+  vi.spyOn(db, "transaction").mockRejectedValueOnce(new Error("locked"));
+  await expect(save("B")).rejects.toThrow("locked");
+  await nothing();
+
+  hooks.approve.mockImplementationOnce(async () => {
+    const now = Date.now();
+    vi.spyOn(Date, "now").mockImplementation(() => now + 76_000);
+    return true;
+  });
+  const asking = profile(undefined, "none", true);
+  await expect(
+    ask(
+      "save_note",
+      { title: "C", markdown: "![x](a)", pictures: [picture("a")] },
+      asking
+    )
+  ).rejects.toThrow("too long");
+  vi.mocked(Date.now).mockRestore();
+  await nothing();
+
+  expect((await save("D")).isError).toBeFalsy();
+  expect(getKey).toHaveBeenCalled();
+  expect(await db.attachments.all.count()).toBe(1);
+
+  // one that a note has already stays
+  vi.mocked(db.transaction).mockRejectedValueOnce(new Error("locked"));
+  await expect(save("E")).rejects.toThrow("locked");
+  expect(await db.attachments.all.count()).toBe(1);
+});
+
 test("several searches at once: the note that fits most of them comes first", async () => {
   const both = await add("Gateway", "The backup of the gateway runs at night.");
   const one = await add("Router", "The gateway is upstairs.");
