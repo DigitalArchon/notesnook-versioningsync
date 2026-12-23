@@ -478,12 +478,15 @@ export class NoteTools {
           "The note has changed meanwhile. Read it again first."
         );
 
-      if (content && !(await isInHistory(tx, noteId, content.data)))
+      if (
+        !content ||
+        !(await isInHistory(tx, noteId, content.data, current.title))
+      )
         await tx.noteHistory.add(getId(), {
           noteId,
           title: current.title,
-          type: content.type,
-          data: content.data
+          type: content?.type ?? "tiptap",
+          data: content?.data ?? "<p></p>"
         });
       this.checkProfile(profile, noteId);
       await tx.notes.add({

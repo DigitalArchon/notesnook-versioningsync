@@ -24,7 +24,8 @@ import type { DatabaseSchema } from "../database/index.js";
 import { logger } from "../logger.js";
 import { ContentType, HistorySession, SessionContentItem } from "../types.js";
 import { isCipher } from "../utils/crypto.js";
-import { makeSessionContentId } from "../utils/id.js";
+import { sameData } from "./version-text.js";
+import { getId, makeSessionContentId } from "../utils/id.js";
 import {
   Compared,
   dropCovered,
@@ -515,12 +516,16 @@ export class HistorySync {
               const here = await readReceived(tx, existing);
               if (!here || isOwn || publishers(id).some((o) => o <= device))
                 continue;
-              // an encrypted text may be of a password the vault doesn't have
-              const isReadable =
-                !isCipher(here.data) && !isCipher(version.data);
-              const adopted = isReadable ? version : { ...here, title };
-              if (here.title !== title || here.data !== adopted.data)
-                await writeReceived(tx, existing, adopted);
+              const distinct = !sameData(here.data, version.data);
+              if (!distinct && here.title === title) continue;
+              // A date identifies a window, not a unique edit. Keep the
+              // displaced snapshot as a normal version, so it travels too.
+              if (distinct) {
+                await writeReceived(tx, `${noteId}_${getId()}`, here);
+                count++;
+              }
+              await writeReceived(tx, existing, version);
+              if (existing === id) count++;
               continue;
             }
             await writeReceived(tx, existing, version);

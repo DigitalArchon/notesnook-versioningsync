@@ -468,14 +468,18 @@ test("a version goes to the others with the title that came right after its text
     expect(await list(each)).toEqual(["Trip: base", "Journey: phone"]);
 });
 
-test("two edits of the same moment end as one and the same on all computers", async () => {
+test("different edits of the same moment survive on all computers", async () => {
   const { a, b, base } = await started();
   await arrive(a, onPhone(base, "phone"));
   await arrive(b, onPhone(base, "tablet"));
   await runAll(a, b);
   await runAll(a, b);
-  expect(await list(a)).toHaveLength(2);
-  expect(await list(b)).toEqual(await list(a));
+  for (const peer of [a, b])
+    expect((await list(peer)).sort()).toEqual([
+      "Trip: base",
+      "Trip: phone",
+      "Trip: tablet"
+    ]);
   expect(await b.sync.run()).toMatchObject({
     received: 0,
     removed: 0,

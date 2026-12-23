@@ -33,6 +33,7 @@ import {
   Revisions,
   findReceived,
   placeReceived,
+  SET_ASIDE_LIKE,
   receivedId
 } from "./received-versions.js";
 import { parse, sameData } from "./version-text.js";
@@ -285,7 +286,8 @@ export async function keepInHistory(db: Database, content: Text, title = "") {
 export async function isInHistory(
   db: Database,
   noteId: string,
-  data: ContentItem["data"]
+  data: ContentItem["data"],
+  title?: string
 ) {
   const latest = await db
     .sql()
@@ -296,6 +298,11 @@ export async function isInHistory(
       "notehistory.sessionContentId"
     )
     .where("notehistory.noteId", "==", noteId)
+    .$if(title !== undefined, (q) =>
+      q
+        .where("sessioncontent.title", "==", title!)
+        .where("notehistory.id", "not like", SET_ASIDE_LIKE)
+    )
     .orderBy("notehistory.dateModified", "desc")
     .limit(10)
     .select("sessioncontent.data")

@@ -272,17 +272,10 @@ export class NoteHistory implements ICollection {
       decrypted?: NoteContent<false>;
     }
   ) {
-    const stored = await this.collection.get(sessionId);
-    const isSame =
-      !!stored &&
-      !isDeleted(stored) &&
-      (!shown || stored.dateModified === shown.dateModified);
-    const session = isSame ? stored : shown;
+    // Received titles and competing saves can change without advancing the date.
+    const session = shown ?? (await this.session(sessionId));
     if (!session) return;
-
-    const content = isSame
-      ? await this.sessionContent.get(stored.sessionContentId)
-      : shown;
+    const content = shown ?? (await this.content(sessionId));
     const note = await this.db.notes.note(session.noteId);
     if (!note || !content) return;
 

@@ -516,3 +516,32 @@ test("successive appends at the same clock tick have distinct tool versions", as
     clock.mockRestore();
   }
 });
+
+test.each([true, false])(
+  "undo keeps the current title even when text is missing or already in history (%s)",
+  async (empty) => {
+    const id = await db.notes.add({
+      title: "Original",
+      ...(empty
+        ? {}
+        : {
+            content: { type: "tiptap" as const, data: "<p>Text</p>" },
+            sessionId: "first"
+          })
+    });
+    await db.notes.add({ id, title: "On phone" });
+    const result = await tools(profile("write", {}, true)).call("update_note", {
+      id,
+      title: "Revised",
+      markdown: "after"
+    });
+    expect(result.isError).toBeUndefined();
+    const versions = await db.noteHistory.get(id).items();
+    const prior = versions.find(
+      (v) => !toolOfSession(v.id) && !v.id.endsWith("_first")
+    );
+    expect(prior).toBeDefined();
+    await db.noteHistory.restore(prior!.id);
+    expect((await db.notes.note(id))?.title).toBe("On phone");
+  }
+);
