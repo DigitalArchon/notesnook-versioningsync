@@ -255,6 +255,9 @@ export const SettingsDialog = DialogManager.register(function SettingsDialog(
         <FlexScrollContainer
           id="settings-scrollbar"
           style={{
+            // DA fork: or a switch's hidden input, far down the page, makes
+            // the whole box scroll when clicked, leaving it partly empty
+            position: "relative",
             display: "flex",
             backgroundColor: "var(--background)",
             flex: 1,
