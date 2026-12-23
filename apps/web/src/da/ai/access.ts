@@ -91,6 +91,24 @@ const { getState, setState } = useAIAccess;
 
 export async function initAIAccess() {
   if (!IS_DESKTOP_APP || !desktop) return;
+  await rulesRead();
+  await refresh();
+}
+
+let reading: Promise<void> | undefined;
+/**
+ * What was saved, read once. Every change waits for it: one made before would be
+ * saved in place of all the rules there were.
+ */
+function rulesRead() {
+  reading ??= readRules().catch((e) => {
+    reading = undefined;
+    throw e;
+  });
+  return reading;
+}
+
+async function readRules() {
   const access =
     ((await db.kv().read("daAIAccess")) as AccessState | undefined) ||
     EMPTY_ACCESS;
@@ -102,7 +120,6 @@ export async function initAIAccess() {
   if (JSON.stringify(log) !== JSON.stringify(kept))
     await db.kv().write("daAIAccessLog", log);
   setState({ access, profiles: profilesOf(access), log });
-  await refresh();
 
   let timer: ReturnType<typeof setTimeout> | undefined;
   db.eventManager.subscribe(
@@ -132,6 +149,7 @@ export async function changeAIAccess(change: {
   isHttpOn?: boolean;
   httpPort?: number;
 }) {
+  await rulesRead();
   if (change.isOn && !getState().profiles.length)
     await addProfile("My AI tools");
   await desktop?.da.mcp.change.mutate(change);
@@ -162,7 +180,11 @@ export async function removeTool(id: string) {
 
 const thisComputer = () => useHistorySync.getState().computer?.id || "this";
 
-async function save(access: AccessState) {
+async function save(change: (access: AccessState) => AccessState) {
+  await rulesRead();
+  const before = getState().access;
+  const access = change(before);
+  if (JSON.stringify(access) === JSON.stringify(before)) return;
   setState((state) => ({
     access,
     profiles: profilesOf(access),
@@ -191,30 +213,33 @@ export async function changeProfile(
   id: string,
   change: Partial<Pick<AccessProfile, "name" | "everything" | "askFirst">>
 ) {
-  const now = getState().profiles.find((profile) => profile.id === id);
-  const { name = "", everything = "none", askFirst = true } = now || {};
-  await save(
-    setAccess(
-      getState().access,
+  await save((access) => {
+    const now = profilesOf(access).find((profile) => profile.id === id);
+    const { name = "", everything = "none", askFirst = true } = now || {};
+    return setAccess(
+      access,
       profileKey(id),
       { name, everything, askFirst, ...change },
       thisComputer()
-    )
-  );
+    );
+  });
 }
 
 export const removeProfile = (id: string) =>
-  save(setAccess(getState().access, profileKey(id), null, thisComputer()));
+  save((access) => setAccess(access, profileKey(id), null, thisComputer()));
 
 export function setRules(
   profile: string,
   keys: RuleKey[],
   level: AccessLevel | null
 ) {
-  let { access } = getState();
-  for (const key of keys)
-    access = setAccess(access, ruleKey(profile, key), level, thisComputer());
-  return save(access);
+  return save((access) =>
+    keys.reduce(
+      (access, key) =>
+        setAccess(access, ruleKey(profile, key), level, thisComputer()),
+      access
+    )
+  );
 }
 
 // Rules that sync between the user's computers
@@ -222,20 +247,15 @@ export function setRules(
 /** For history sync, which takes them along when the user wants that. */
 export const sharedAccessRecords = {
   all: () => sharedAccess(getState().access),
-  merge: (records: unknown[]) => {
-    const { access } = getState();
-    const merged = mergeAccess(
-      access,
-      records,
-      useDAFeatures.getState().widenWithoutAsking
-    );
-    if (JSON.stringify(merged) !== JSON.stringify(access)) return save(merged);
-  }
+  merge: (records: unknown[]) =>
+    save((access) =>
+      mergeAccess(access, records, useDAFeatures.getState().widenWithoutAsking)
+    )
 };
 
-export const acceptWaiting = () => save(acceptPending(getState().access));
+export const acceptWaiting = () => save(acceptPending);
 export const refuseWaiting = () =>
-  save(refusePending(getState().access, thisComputer()));
+  save((access) => refusePending(access, thisComputer()));
 
 // The log
 
@@ -248,6 +268,7 @@ export const withTitlesOnly = <T extends Pick<AccessLogEntry, "notes">>(
 });
 
 export async function logAccess(entry: Omit<AccessLogEntry, "at">) {
+  await rulesRead();
   const log = [
     withTitlesOnly({ ...entry, at: Date.now() }),
     ...getState().log
@@ -257,6 +278,7 @@ export async function logAccess(entry: Omit<AccessLogEntry, "at">) {
 }
 
 export async function clearAccessLog() {
+  await rulesRead();
   setState({ log: [] });
   await db.kv().write("daAIAccessLog", []);
 }

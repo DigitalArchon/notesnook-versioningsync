@@ -73,9 +73,10 @@ export default function AppEffects() {
         await resetFeatures();
         await refreshNavItems();
         await updateLastSynced();
-        await initUser();
-        await initAIAccess();
+        // before the user, which waits for Notesnook's server
+        await initAIAccess().catch(logger.error);
         answerAITools();
+        await initUser();
         await initHistorySync();
         // await resetNotices();
 

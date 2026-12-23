@@ -21,12 +21,18 @@ import { expect, test, vi } from "vitest";
 
 const fake = vi.hoisted(() => ({
   listeners: [] as ((request: unknown) => void)[],
-  store: new Map<string, unknown>()
+  store: new Map<string, unknown>(),
+  /** Reading waits for this. */
+  reading: undefined as Promise<void> | undefined
 }));
 vi.mock("../src/common/db", () => ({
   db: {
     kv: () => ({
-      read: async (key: string) => fake.store.get(key),
+      read: async (key: string) => {
+        const value = fake.store.get(key);
+        await fake.reading;
+        return value;
+      },
       write: async (key: string, value: unknown) =>
         void fake.store.set(key, value)
     }),
@@ -37,7 +43,7 @@ vi.mock("../src/common/desktop-bridge", () => ({
   desktop: {
     da: {
       mcp: {
-        state: { query: async () => ({ isOn: false, tools: [] }) },
+        settings: { query: async () => ({ isOn: false, tools: [] }) },
         requests: {
           subscribe: (_: unknown, { onData }: any) =>
             fake.listeners.push(onData)
@@ -49,12 +55,21 @@ vi.mock("../src/common/desktop-bridge", () => ({
 vi.mock("../src/stores/editor-store", () => ({ useEditorStore: {} }));
 vi.mock("../src/interfaces/key-store", () => ({ useKeyStore: {} }));
 vi.mock("../src/da/features", () => ({ useDAFeatures: {} }));
-vi.mock("../src/da/history-sync", () => ({ useHistorySync: {} }));
+vi.mock("../src/da/history-sync", () => ({
+  useHistorySync: { getState: () => ({}) }
+}));
 vi.mock("../src/utils/logger", () => ({ logger: console }));
 vi.mock("../src/da/ai/approval-dialog", () => ({ ApprovalDialog: {} }));
 vi.mock("../src/dialogs/settings", () => ({ SettingsDialog: {} }));
 vi.mock("../src/da/ai/pictures", () => ({ asNotesnookKeepsIt: {} }));
 
+import {
+  AccessState,
+  EMPTY_ACCESS,
+  profileKey,
+  profilesOf,
+  setAccess
+} from "@notesnook/core";
 import { logAccess, withTitlesOnly } from "../src/da/ai/access";
 import { answerAITools } from "../src/da/ai/requests";
 
@@ -73,4 +88,31 @@ test("a request is answered once, also after the app was locked and built up aga
   answerAITools();
   answerAITools();
   expect(fake.listeners).toHaveLength(1);
+});
+
+test("a change made before the rules were read keeps the ones there were", async () => {
+  vi.stubGlobal("IS_DESKTOP_APP", true);
+  vi.resetModules();
+  const profile = { name: "Before", everything: "read", askFirst: true };
+  fake.store.set(
+    "daAIAccess",
+    setAccess(EMPTY_ACCESS, profileKey("old"), profile, "this")
+  );
+  let read = () => {};
+  fake.reading = new Promise((resolve) => (read = resolve));
+  const access = await import("../src/da/ai/access");
+  const names = (state: unknown) =>
+    profilesOf(state as AccessState)
+      .map(({ name }) => name)
+      .sort();
+
+  const starting = access.initAIAccess();
+  const adding = access.addProfile("New");
+  read();
+  await Promise.all([starting, adding]);
+  expect(names(fake.store.get("daAIAccess"))).toEqual(["Before", "New"]);
+  expect(names(access.useAIAccess.getState().access)).toEqual([
+    "Before",
+    "New"
+  ]);
 });
