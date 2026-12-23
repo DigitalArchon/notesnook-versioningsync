@@ -245,6 +245,16 @@ test("a note deleted for good on another device loses its history here", async (
       await type(db, noteId, "and later");
     }
     await receive(db, "note", {
+      ...(await db.notes.note(id))!,
+      type: "trash",
+      itemType: "note",
+      deletedBy: "user",
+      dateDeleted: Date.now() + HOUR,
+      dateModified: Date.now() + HOUR
+    });
+    await endFetch(db);
+    expect(await versions(db, id)).toHaveLength(2);
+    await receive(db, "note", {
       id,
       deleted: true,
       dateModified: Date.now() + 2 * HOUR
@@ -253,6 +263,52 @@ test("a note deleted for good on another device loses its history here", async (
     expect(await versions(db, id)).toHaveLength(0);
     expect(await versions(db, other.id)).toHaveLength(2);
   }
+});
+
+// "Sync off" sends the same notice as a permanent deletion
+test("a note whose sync is turned off elsewhere, and on again, keeps its history here", async () => {
+  for (const enabled of [true, false]) {
+    const db = await setup(enabled);
+    const { id } = await syncedNote(db);
+    await type(db, id, "typed here");
+    await type(db, id, "and later");
+    const note = (await db.notes.note(id))!;
+    const content = (await db.content.findByNoteId(id))!;
+    const gone = { deleted: true, dateModified: Date.now() + HOUR };
+    await receive(db, "content", { id: content.id, ...gone });
+    await receive(db, "note", { id, ...gone });
+    await endFetch(db);
+    expect(await db.notes.note(id)).toBeUndefined();
+
+    const back = { dateModified: Date.now() + 2 * HOUR };
+    await receive(db, "content", { ...content, ...back });
+    await receive(db, "note", { ...note, ...back });
+    await endFetch(db);
+    const kept = await versions(db, id);
+    expect(kept.map((v) => v.data)).toEqual([p("typed here"), p("and later")]);
+    await db.noteHistory.restore(kept[0].id);
+    expect((await db.content.findByNoteId(id))?.data).toContain("typed here");
+  }
+});
+
+test("a note that comes back locked after its sync was off keeps no readable version", async () => {
+  const db = await setup(false);
+  const { id } = await syncedNote(db);
+  await type(db, id, "a secret");
+  const note = (await db.notes.note(id))!;
+  const content = (await db.content.findByNoteId(id))!;
+  const gone = { deleted: true, dateModified: Date.now() + HOUR };
+  await receive(db, "content", { id: content.id, ...gone });
+  await receive(db, "note", { id, ...gone });
+  await endFetch(db);
+  expect(await versions(db, id)).toHaveLength(1);
+
+  const back = { dateModified: Date.now() + 2 * HOUR };
+  const data = await db.storage().encrypt({ password: "vault" }, "{}");
+  await receive(db, "content", { ...content, ...back, data, locked: true });
+  await receive(db, "note", { ...note, ...back });
+  await endFetch(db);
+  expect(await versions(db, id)).toHaveLength(0);
 });
 
 test("a note locked on another device loses the versions typed here, whatever the switch says", async () => {

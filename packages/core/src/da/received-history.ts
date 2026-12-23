@@ -60,9 +60,9 @@ export const isBeingReceived = (db: Database, noteId: string) =>
  * version for each five minutes of it, as in Notesnook's own editor: more would
  * soon push all older ones over the plan's limit (see received-versions).
  *
- * Whether it is on or not, history follows a note that is locked or permanently
- * deleted on another device: its readable versions go here too. Upstream clears
- * history only on the device that did it.
+ * Whether it is on or not, history follows a note that is locked on another
+ * device, or deleted for good from the trash there: its versions go here too.
+ * Upstream clears history only on the device that did it.
  *
  * Versions are ordinary rows of upstream's history tables, localOnly as all of
  * them are: none is ever sent to Notesnook's server, and the plan's limit on
@@ -102,10 +102,13 @@ export class ReceivedHistory {
     for (const remote of remoteItems) {
       const local = localItems[remote.id];
       if (applied.get(remote.id) !== remote || isLocalOnly(local)) continue;
-      // A sync-off notice looks exactly like a permanent deletion.
+      // A note whose sync is turned off elsewhere arrives as deleted, exactly
+      // like one deleted for good, and may come back: its versions stay. Only
+      // one that was in the trash here is taken as deleted for good.
       // Clear here only. The originating device publishes the appropriate marker.
-      if (isDeleted(remote)) deleted.add(remote.id);
-      else if (isNewlyLocked(remote, local)) locked.add(remote.noteId);
+      if (isDeleted(remote)) {
+        if (isInTrash(local)) deleted.add(remote.id);
+      } else if (isNewlyLocked(remote, local)) locked.add(remote.noteId);
     }
     if (!locked.size && !deleted.size) return;
     const known = await tx.kv().read("daHistoryToClear");
@@ -325,6 +328,9 @@ export async function isInHistory(
 
 const isLocalOnly = (item: MaybeDeletedItem<Item> | undefined) =>
   !!item && "localOnly" in item && !!item.localOnly;
+
+const isInTrash = (item: MaybeDeletedItem<Item> | undefined) =>
+  !!item && !isDeleted(item) && item.type === "trash";
 
 function isNewlyLocked(
   remote: MaybeDeletedItem<Item>,

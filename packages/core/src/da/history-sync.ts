@@ -114,6 +114,8 @@ type State = {
   peerWithdrawals?: Record<string, string[]>;
   /** A withdrawal has ended: what it kept out of packs already read is wanted. */
   readAgain?: boolean;
+  /** Whether packs were read by a build that takes versions with a title only. */
+  takesTitles?: true;
   /** Notes that were local-only or deleted here when a pack was read. */
   skipped?: Record<string, string[]>;
   /** Notes that were locked here when a pack with readable versions was read. */
@@ -235,9 +237,13 @@ export class HistorySync {
       | State
       | undefined;
     // a home folder copied to another computer: what it published isn't ours
-    if (state?.device === this.device.id) return state;
+    if (state?.device === this.device.id) {
+      if (!state.takesTitles) state.readAgain = state.takesTitles = true;
+      return state;
+    }
     return {
       device: this.device.id,
+      takesTitles: true,
       published: {},
       packs: [],
       read: {},
@@ -1088,7 +1094,10 @@ function isValid(version: PackedVersion, device: string) {
       : isReceivedSession(version.id) && !isSetAside(version.id)) &&
     typeof version.dateModified === "number" &&
     typeof version.dateCreated === "number" &&
-    (typeof version.data === "string" || isCipher(version.data as any))
+    (typeof version.data === "string" ||
+      isCipher(version.data as any) ||
+      // of a note that has only a title
+      (from !== undefined && !version.locked && version.data === null))
   );
 }
 

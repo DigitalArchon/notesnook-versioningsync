@@ -47,6 +47,7 @@ export type PackedVersion = {
   dateModified: number;
   locked: boolean;
   title: string;
+  /** Neither is there if the note had only a title. */
   type: string;
   data: unknown;
   /** When its editor saved it, to the millisecond: see version-saves. */

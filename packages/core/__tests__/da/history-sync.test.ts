@@ -940,3 +940,52 @@ test.each([1, 2, 3, 4, 5, 6, 7, 8])(
     }
   }
 );
+
+test("versions of a note that has only a title reach the others, also from packs already read", async () => {
+  const folder = new Folder();
+  const a = await computer(folder, "computera");
+  const b = await computer(folder, "computerb");
+  for (const title of ["One", "Two"]) {
+    await a.db.notes.add({ id: NOTE, title, sessionId: title });
+    await delay(3);
+  }
+  await write(a, OTHER, "1", "with a text");
+  await a.sync.run();
+  expect(await b.sync.run()).toMatchObject({ received: 3 });
+  const titles = async (c: Computer) => {
+    const sessions = await c.db.noteHistory.get(NOTE).items(undefined, {
+      sortBy: "dateModified",
+      sortDirection: "asc"
+    });
+    return Promise.all(
+      sessions.map(async ({ id }) => {
+        const { title, data } = (await c.db.noteHistory.content(id))!;
+        return [title, data || ""];
+      })
+    );
+  };
+  const both = [
+    ["One", ""],
+    ["Two", ""]
+  ];
+  expect(await titles(b)).toEqual(both);
+  expect(await b.sync.run()).toMatchObject({ received: 0, sent: 0 });
+
+  // as an earlier build left it: read, and nothing taken
+  const { takesTitles: _, ...state } = (await b.db
+    .kv()
+    .read("daHistorySync")) as any;
+  await b.db.kv().write("daHistorySync", state);
+  const sessions = await b.db.noteHistory.get(NOTE).items();
+  await b.db.noteHistory.collection.delete(sessions.map((s) => s.id));
+  expect(await b.sync.run()).toMatchObject({ received: 2 });
+  expect(await titles(b)).toEqual(both);
+
+  await b.db.notes.add({ id: NOTE, title: "Three" });
+  await b.db.noteHistory.restore(
+    (
+      await b.db.noteHistory.get(NOTE).items()
+    ).find((s) => s.id.includes("One"))!.id
+  );
+  expect((await b.db.notes.note(NOTE))?.title).toBe("One");
+});
