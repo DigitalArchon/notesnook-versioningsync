@@ -31,14 +31,16 @@ import { keepInHistory } from "./received-history.js";
  */
 export async function saveKeptEdit(
   db: Database,
-  { id, sessionId, content, date }: KeptEdit,
+  { id, sessionId, content, date, replaces }: KeptEdit,
   isLatest: boolean
 ) {
   const note = await db.notes.note(id);
   if (!note) return;
   const current = await db.content.findByNoteId(id);
   if (isLatest) {
-    if (current) await keepInHistory(db, current, note.title);
+    // the same text, only encrypted with an earlier password, is no version
+    if (current && !(current.locked && current.data.cipher === replaces))
+      await keepInHistory(db, current, note.title);
     const edit = { id, sessionId: sessionId || getId(), content };
     if (current?.locked) await db.vault.saveOrFail(edit);
     else await db.notes.add(edit);

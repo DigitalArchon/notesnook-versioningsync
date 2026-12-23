@@ -375,3 +375,107 @@ test("a locked note that is in no vault, and versions of one unlocked for good, 
       db.vault.decryptContent((await db.noteHistory.content(id)) as any, "new")
     ).resolves.toMatchObject({ data: expect.stringContaining("unlocked") });
 });
+
+/** What sync does when it brings the vault: the key first, then this. */
+async function vaultArrives(db: Database) {
+  await keyArrives(db);
+  await db.vault.vaultMerged();
+}
+const versionsByPassword = async (db: Database, id: string) =>
+  Promise.all(
+    (await db.noteHistory.get(id).items()).map(async (version) => {
+      const { data } = (await db.noteHistory.content(version.id))! as any;
+      for (const password of ["new", "old"]) {
+        const text = await db
+          .storage()
+          .decrypt({ password }, data)
+          .catch(() => undefined);
+        if (text) return `${password}: ${JSON.parse(text)}`;
+      }
+    })
+  );
+
+test("a text saved just before the vault's new password arrives gets that one", async () => {
+  const { db, ids } = await vaultOf("one", "two", "three");
+  await save(db, ids[0], "typed just before", "2");
+  await save(db, ids[1], "in another note", "2");
+  await textArrives(db, ids[2], "from elsewhere");
+  await vaultArrives(db);
+  expect(db.vault.unlocked).toBe(false);
+  const opened = await db.vault.open(ids[0], "new");
+  expect(opened?.content?.data).toContain("typed just before");
+  expect(await open(db, ids[0], "new")).toBe(p("typed just before"));
+  expect(await open(db, ids[1], "new")).toBe(p("in another note"));
+  expect(await open(db, ids[2], "new")).toBe(p("from elsewhere"));
+  expect(db.vault.hasKeptEdit()).toBe(false);
+  // no version of it is left that needs the old one
+  const all = (await versionsByPassword(db, ids[0])).filter((version) =>
+    version?.includes("typed")
+  );
+  expect(all.length).toBeGreaterThan(0);
+  expect(all.filter((version) => version!.startsWith("old"))).toEqual([]);
+});
+
+test("what is typed as the vault locks for its new password comes last", async () => {
+  const { db, ids } = await vaultOf("one");
+  await save(db, ids[0], "typed", "2");
+  await vaultArrives(db);
+  await expect(save(db, ids[0], "typed and more", "2")).rejects.toThrow(
+    VAULT_ERRORS.vaultLocked
+  );
+  await db.vault.unlock("new");
+  expect(await open(db, ids[0], "new")).toBe(p("typed and more"));
+});
+
+test("a vault that comes back with the same password stays open", async () => {
+  const { db } = await vaultOf("one");
+  const vault = (await db.vaults.default())!;
+  const key = await db
+    .storage()
+    .encrypt({ password: "old" }, "svvaads1212#2123");
+  await db.vaults.collection.put([{ ...vault, key }]);
+  await db.vault.vaultMerged();
+  expect(db.vault.unlocked).toBe(true);
+});
+
+test.each([true, false])(
+  "a note left with an earlier password says so, and gets the vault's when opened with that (%s)",
+  async (isUnlocked) => {
+    const { db, ids } = await vaultOf("one");
+    await db.vault.lock();
+    await vaultArrives(db);
+    await expect(db.vault.open(ids[0], "neither")).rejects.not.toThrow(
+      VAULT_ERRORS.otherPassword
+    );
+    await expect(db.vault.open(ids[0], "new")).rejects.toThrow(
+      VAULT_ERRORS.otherPassword
+    );
+    if (!isUnlocked) await db.vault.lock();
+    const opened = await db.vault.open(ids[0], "old");
+    expect(opened?.content?.data).toContain("one");
+    if (!isUnlocked) {
+      expect(await open(db, ids[0], "old")).toBe(p("one"));
+      await db.vault.unlock("new");
+    }
+    expect(await open(db, ids[0], "new")).toBe(p("one"));
+    expect(db.vault.hasKeptEdit()).toBe(false);
+  }
+);
+
+test("an edit that waits is saved when the vault is gone and its notes are open to all", async () => {
+  const { db, ids } = await vaultOf("one", "two");
+  await db.vault.lock();
+  for (const id of ids)
+    await expect(save(db, id, "typed", "2")).rejects.toThrow();
+  const content = (await db.content.findByNoteId(ids[0]))! as any;
+  await db.content.collection.put([
+    { ...content, locked: false, data: p("one"), dateEdited: 1 }
+  ]);
+  await db.vaults.remove((await db.vaults.default())!.id);
+  await db.vault.vaultMerged();
+  expect((await db.content.findByNoteId(ids[0]))?.data).toContain("typed");
+  // never in the open, though, while the note itself is locked
+  expect(db.vault.hasKeptEdit(ids[0])).toBe(false);
+  expect(db.vault.hasKeptEdit(ids[1])).toBe(true);
+  expect((await db.content.findByNoteId(ids[1]))?.locked).toBe(true);
+});

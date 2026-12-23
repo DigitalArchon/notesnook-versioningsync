@@ -24,6 +24,7 @@ import Field from "../field";
 import { showToast } from "../../utils/toast";
 import { ErrorText } from "../error-text";
 import { strings } from "@notesnook/intl";
+import { VAULT_ERRORS } from "@notesnook/core";
 
 type UnlockViewProps = {
   title: string;
@@ -56,6 +57,14 @@ export function UnlockView(props: UnlockViewProps) {
         e.message.includes("ciphertext cannot be decrypted using that key")
       ) {
         setErrorMessage(strings.passwordIncorrect());
+      } else if (
+        e instanceof Error &&
+        e.message === VAULT_ERRORS.otherPassword
+      ) {
+        // DA fork
+        setErrorMessage(
+          "This is the vault's password, but the note was last saved with an earlier one. Enter that: the note opens, and gets the vault's password."
+        );
       } else {
         showToast("error", `${strings.couldNotUnlock()}: ` + e);
         console.error(e);
