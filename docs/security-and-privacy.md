@@ -46,8 +46,9 @@ The app never looks for new versions of itself.
 
 In `~/.config/Notesnook DA`:
 
-- **your notes,** in an encrypted database. Its key is kept in your desktop's keyring. Without one, only an app lock
-  (Settings > App lock) keeps it from someone who can read your files;
+- **your notes,** in an encrypted database. Its key is kept in your desktop's keyring, such as KDE Wallet or GNOME
+  Keyring. While that is locked, the app can't open your notes, and says so. Without a keyring, only an app lock
+  (Settings > App lock) keeps them from someone who can read your files;
 - **versions,** in the same database. Those of a locked note are encrypted with the vault's password. When you lock a
   note, its readable versions are removed; with "Fuller version history" on, also when it was locked on another
   device;
