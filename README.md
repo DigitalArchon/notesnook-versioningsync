@@ -31,7 +31,10 @@
 >   the vault locks here as soon as the app hears of it, and what you typed last is saved once you unlock it.
 >   A note left with an earlier password gets the present one when you open it with the earlier one;
 > - logging out asks first when something isn't saved yet, or the backup you chose to make has failed;
-> - a backup has its final name only once the disk or network share has taken all of it;
+> - a backup has its final name only once the disk or network share has taken all of it. If some of your files
+>   couldn't be downloaded for it, you are told which, and restoring a file never removes one that works before
+>   the new one is there;
+> - automatic backups start when you turn them on, not at the next start;
 > - a file that only notes with *Sync off* use isn't uploaded, and a reminder made from such a note isn't
 >   synced either;
 > - a note deleted on another device while you were writing in it isn't brought back: you are offered a
