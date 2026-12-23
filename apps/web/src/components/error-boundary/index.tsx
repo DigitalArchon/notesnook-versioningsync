@@ -33,6 +33,7 @@ import { db } from "../../common/db";
 import { createDialect } from "../../common/sqlite";
 import { getDeviceInfo } from "../../utils/platform";
 import { FORK_REPO_URL, IS_DA_FORK } from "../../da/fork";
+import { keyringHelp } from "../../da/keyring-help";
 
 const IGNORED_ERRORS = [
   "Error in input stream",
@@ -162,11 +163,12 @@ export function ErrorComponent({ error, resetErrorBoundary }: FallbackProps) {
               <Text variant="body">{help.action}</Text>
             </>
           ) : null}
-          <Flex sx={{ gap: 1 }}>
+          {/* DA fork: wrapped, as its labels are longer */}
+          <Flex sx={{ gap: 1, flexWrap: "wrap" }}>
             {help ? (
               <Button
-                variant="error"
-                sx={{ alignSelf: "start", px: 30, mt: 1 }}
+                variant={"label" in help ? "accent" : "error"}
+                sx={{ alignSelf: "start", px: 30, mt: 1, flexShrink: 0 }}
                 onClick={() =>
                   help.fix().catch((e) => {
                     console.error(e);
@@ -174,21 +176,32 @@ export function ErrorComponent({ error, resetErrorBoundary }: FallbackProps) {
                   })
                 }
               >
-                {strings.fixIt()}
+                {"label" in help ? help.label : strings.fixIt()}
               </Button>
             ) : (
               <Button
                 variant="error"
-                sx={{ alignSelf: "start", px: 30, mt: 1 }}
+                sx={{ alignSelf: "start", px: 30, mt: 1, flexShrink: 0 }}
                 onClick={() => window.location.reload()}
               >
                 {strings.reloadApp()}
               </Button>
             )}
             <>
+              {help && "deleteDatabase" in help ? (
+                <Button
+                  variant="secondary"
+                  sx={{ alignSelf: "start", px: 30, mt: 1, flexShrink: 0 }}
+                  onClick={() =>
+                    help.deleteDatabase().catch((e) => alert(errorToString(e)))
+                  }
+                >
+                  Delete the notes on this computer
+                </Button>
+              ) : null}
               <Button
                 variant="secondary"
-                sx={{ alignSelf: "start", px: 30, mt: 1 }}
+                sx={{ alignSelf: "start", px: 30, mt: 1, flexShrink: 0 }}
                 onClick={async () => {
                   navigator.clipboard.writeText(errorToString(error));
                 }}
@@ -197,7 +210,7 @@ export function ErrorComponent({ error, resetErrorBoundary }: FallbackProps) {
               </Button>
               <Button
                 variant="secondary"
-                sx={{ alignSelf: "start", px: 30, mt: 1 }}
+                sx={{ alignSelf: "start", px: 30, mt: 1, flexShrink: 0 }}
                 onClick={async () => {
                   // DA fork: its problems go to the fork, not to Notesnook. What
                   // is in the error is for the user to look at and paste.
@@ -238,6 +251,17 @@ ${getDeviceInfo()}`
 function getErrorHelp(props: FallbackProps) {
   const { error, resetErrorBoundary } = props;
   const errorText = errorToString(error);
+  // DA fork: the keyring is mostly just locked
+  if (
+    IS_DA_FORK &&
+    IS_DESKTOP_APP &&
+    (errorText.includes("Could not decrypt key.") ||
+      errorText.includes("safeStorage.decryptString"))
+  )
+    return keyringHelp(async () => {
+      await resetDatabase();
+      resetErrorBoundary();
+    });
   if (
     errorText.includes("file is not a database") ||
     errorText.includes("unsupported file format") ||
