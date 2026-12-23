@@ -29,6 +29,7 @@ import {
   KeyVersion
 } from "./types.js";
 import { Item, MaybeDeletedItem } from "../../types.js";
+import { recordSent } from "../../da/version-saves.js";
 
 class Collector {
   logger = logger.scope("SyncCollector");
@@ -63,6 +64,8 @@ class Collector {
       const collection = this.db[collectionKey].collection;
       for await (const chunk of collection.unsynced(chunkSize, isForceSync)) {
         const modified = chunk.map((i) => [i.id, i.dateModified] as const);
+        // DA fork: by these dates the user's other computers know a version
+        await recordSent(this.db, chunk);
         const { ids, items: syncableItems } = filterSyncableItems(chunk);
         if (!ids.length) continue;
         const ciphers = await this.db

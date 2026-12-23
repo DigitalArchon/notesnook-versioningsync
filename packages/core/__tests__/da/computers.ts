@@ -125,7 +125,8 @@ export async function receive(
   await receiveChunk(c, type, ...items);
   await (c.db.syncer.sync as any).receivedHistory.finish();
 }
-async function receiveChunk(
+/** A part of what it brings: more is still to come. */
+export async function receiveChunk(
   { db }: Computer,
   type: "note" | "content",
   ...items: any[]
@@ -215,9 +216,18 @@ export async function type(
 export async function send({ db }: Computer) {
   const note = (await db.notes.collection.records([NOTE]))[NOTE] as any;
   const stored = await db.content.collection.records([note.contentId]);
-  for (const table of ["content", "notes"] as const)
-    await db.sql().updateTable(table).set({ synced: true }).execute();
+  await collect(db);
   return JSON.parse(JSON.stringify({ note, content: stored[note.contentId] }));
+}
+/** Ordinary sync going through all it has to send. */
+async function collect(db: Database) {
+  const encrypt = vi
+    .spyOn(db.storage(), "encryptMulti")
+    .mockImplementation(async (_, items) => items.map(() => ({} as any)));
+  const { collector } = db.syncer.sync;
+  for await (const chunk of collector.collect(100))
+    if (!chunk.count) throw new Error("There is nothing in this chunk.");
+  encrypt.mockRestore();
 }
 export async function arrive(to: Computer, { note, content }: any) {
   await receiveChunk(to, "content", { ...content, synced: undefined });

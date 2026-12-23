@@ -53,8 +53,16 @@ export type PackedVersion = {
   saves?: number[];
 };
 
-/** All versions of a note up to a moment, or a single version, are deleted. */
-export type Marker = { noteId?: string; version?: string; at: number };
+/**
+ * All versions of a note up to a moment, or a single version, are deleted: that
+ * in its states up to `date`, or in all if there is none, as in older packs.
+ */
+export type Marker = {
+  noteId?: string;
+  version?: string;
+  date?: number;
+  at: number;
+};
 
 export type Pack = {
   v: 1;

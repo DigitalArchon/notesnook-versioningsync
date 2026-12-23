@@ -139,7 +139,12 @@ export class NoteHistory implements ICollection {
     }
 
     await this.sessionContent.add(sessionId, content, locked);
-    await recordSave(this.db, sessionId, content.dateEdited);
+    await recordSave(
+      this.db,
+      sessionId,
+      content.data ? "text" : "title",
+      content.dateEdited
+    );
 
     return sessionId;
   }
@@ -207,7 +212,10 @@ export class NoteHistory implements ICollection {
     const session = await this.collection.get(sessionId);
     if (!session || isDeleted(session)) return;
     await this._remove(session);
-    await publishHistoryDeleted(this.db, { sessionId });
+    await publishHistoryDeleted(this.db, {
+      sessionId,
+      date: session.dateModified
+    });
   }
 
   async clearSessions(...noteIds: string[]) {

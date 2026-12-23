@@ -25,7 +25,7 @@ import { logger } from "../logger.js";
 import { ContentType, HistorySession, SessionContentItem } from "../types.js";
 import { isCipher } from "../utils/crypto.js";
 import { makeSessionContentId } from "../utils/id.js";
-import { dropCovered, isCovered } from "./covered-versions.js";
+import { Compared, dropCovered, isCovered } from "./covered-versions.js";
 import {
   recordHistoryDeletions,
   recordedHistoryDeletions
@@ -53,10 +53,13 @@ import {
   setAsideFor,
   writeReceived
 } from "./received-versions.js";
-import { areSaves, savesOf, writeSaves } from "./version-saves.js";
+import { isBeingReceived } from "./received-history.js";
+import { addSaves, areSaves, savesOf } from "./version-saves.js";
 
 const MAX_PACK_VERSIONS = 200;
 const MAX_PACK_BYTES = 2 * 1024 * 1024;
+/** What an edit can need from its date to being written, with some to spare. */
+const OVERLAP = 60 * 1000;
 
 /**
  * What carries packs between the user's computers: a folder some tool keeps the
@@ -140,8 +143,8 @@ export class HistorySync {
   /** How many of the recorded deletions this run has taken up. */
   private recorded = 0;
   private userId?: string;
-  /** Received versions that stay beside a computer's own: see dropCovered. */
-  private readonly compared = new Set<string>();
+  /** Until when received versions have been compared with computers' own. */
+  private comparedUntil = 0;
   private readonly cancelled = new Error("History sync stopped.");
 
   private async check() {
@@ -288,8 +291,13 @@ export class HistorySync {
       return false;
     });
     const own = new Set(state.packs.map((pack) => pack.name));
-    // what was typed here since the last run can cover received versions
-    result.removed += await this.dropCovered(state);
+    // what was typed here since the last run can cover received versions; in the
+    // first, any can: its version may have come while this was off
+    const now = Date.now();
+    result.removed += await this.dropCovered(state, {
+      since: this.comparedUntil - OVERLAP
+    });
+    this.comparedUntil = now;
 
     for (const { device, name } of listed) {
       const path = `${device}/${name}`;
@@ -321,7 +329,10 @@ export class HistorySync {
           versions.filter((v) => isReceivedSession(v.id) === isReceived)
         );
         result.received += await this.takeIn(made, state, isOwn, left);
-        if (made.length) result.removed += await this.dropCovered(state, made);
+        for (const batch of chunks(made, 100))
+          result.removed += await this.dropCovered(state, {
+            versionIds: batch.map((v) => this.rowId(v.id))
+          });
         result.received += await this.takeInReceived(
           received,
           state,
@@ -370,15 +381,10 @@ export class HistorySync {
   }
 
   /** Returns how many went. */
-  private async dropCovered(state: State, by?: PackedVersion[]) {
-    const dropped = await dropCovered(
-      this.db,
-      this.compared,
-      () => {
-        if (this.stopped) throw this.cancelled;
-      },
-      by && [...new Set(by.map((version) => version.noteId))]
-    );
+  private async dropCovered(state: State, compared: Compared) {
+    const dropped = await dropCovered(this.db, compared, () => {
+      if (this.stopped) throw this.cancelled;
+    });
     // another computer may have an earlier text of the same five minutes, that
     // was left alone for the one now gone
     for (const [path, versions] of Object.entries(state.held || {}))
@@ -421,10 +427,12 @@ export class HistorySync {
           )
             continue;
           const twin = here[withoutDevice(id)];
-          if (!existing && twin && twin.dateModified === version.dateModified)
-            continue;
+          const isTwin =
+            !existing && twin && twin.dateModified === version.dateModified;
+          if (areSaves(version.saves))
+            await addSaves(tx, isTwin ? twin.id : id, version.saves);
+          if (isTwin) continue;
           revisions.set(id, revision ? { revision, local: isOwn } : undefined);
-          if (areSaves(version.saves)) await writeSaves(tx, id, version.saves);
           const common = {
             dateCreated: version.dateCreated,
             dateModified: version.dateModified,
@@ -466,8 +474,9 @@ export class HistorySync {
     left: { skipped: Set<string>; unread: Set<string> }
   ) {
     const isOwn = device === this.device.id;
-    // Two computers can have given one edit another title, if one of them didn't
-    // hear of a title in between: of those that publish it, the first by ID holds.
+    // Two computers can have one edit with another title, if one of them didn't
+    // hear of a title in between, or with another text, if two devices made it at
+    // the same moment: of those that publish it, the first by ID holds.
     const publishers = (id: string) => [
       ...(id in state.published ? [this.device.id] : []),
       ...Object.entries(state.held || {})
@@ -499,13 +508,14 @@ export class HistorySync {
             if (difference < 0) continue;
             if (!difference) {
               const here = await readReceived(tx, existing);
-              if (
-                here &&
-                here.title !== title &&
-                !isOwn &&
-                publishers(id).every((other) => other > device)
-              )
-                await writeReceived(tx, existing, { ...here, title });
+              if (!here || isOwn || publishers(id).some((o) => o <= device))
+                continue;
+              // an encrypted text may be of a password the vault doesn't have
+              const isReadable =
+                !isCipher(here.data) && !isCipher(version.data);
+              const adopted = isReadable ? version : { ...here, title };
+              if (here.title !== title || here.data !== adopted.data)
+                await writeReceived(tx, existing, adopted);
               continue;
             }
             await writeReceived(tx, existing, version);
@@ -588,7 +598,7 @@ export class HistorySync {
                 "withdraw" in m
                   ? eb("noteId", "==", m.withdraw)
                   : m.version
-                  ? isVersion(eb, this.rowId(m.version))
+                  ? isVersion(eb, this.rowId(m.version), m.date)
                   : eb.and([
                       eb("noteId", "==", m.noteId || ""),
                       eb("dateModified", "<=", m.at)
@@ -712,8 +722,10 @@ export class HistorySync {
     const publishedRevisions = (state.publishedRevisions ??= {});
     const fresh = [...current].filter(
       ([id, dateModified]) =>
-        state.published[id] !== dateModified ||
-        (publishedRevisions[id] || 0) !== (revisions[id]?.revision || 0)
+        // its title may be still to come: it is for the next run then
+        !(isReceivedSession(id) && isBeingReceived(this.db, noteOf(id))) &&
+        (state.published[id] !== dateModified ||
+          (publishedRevisions[id] || 0) !== (revisions[id]?.revision || 0))
     );
     const isDeleted = deletions(state.markers);
 
@@ -940,15 +952,19 @@ async function lockedNotes(db: Database, ids: string[]) {
 /** A version, and for a received one what is set aside for it. */
 const isVersion = (
   eb: ExpressionBuilder<DatabaseSchema, "notehistory">,
-  id: string
+  id: string,
+  until = Infinity
 ) => {
   const [after, before] = setAsideFor(id);
-  return isReceivedSession(id)
-    ? eb.or([
-        eb("id", "==", id),
-        eb.and([eb("id", ">", after), eb("id", "<", before)])
-      ])
-    : eb("id", "==", id);
+  return eb.and([
+    isReceivedSession(id)
+      ? eb.or([
+          eb("id", "==", id),
+          eb.and([eb("id", ">", after), eb("id", "<", before)])
+        ])
+      : eb("id", "==", id),
+    ...(until < Infinity ? [eb("dateModified", "<=", until)] : [])
+  ]);
 };
 
 const withoutDevice = (id: string) => id.replace(/_from-[a-z0-9]+-/, "_");
@@ -957,20 +973,21 @@ const withoutDevice = (id: string) => id.replace(/_from-[a-z0-9]+-/, "_");
 const signature = (markers: Marker[], access: { clock: number }[]) =>
   [
     markers.length,
-    markers.reduce((sum, m) => sum + m.at, 0),
+    markers.reduce((sum, m) => sum + m.at + (m.date || 0), 0),
     access.length,
     access.reduce((sum, record) => sum + record.clock, 0)
   ].join("/");
 
 function deletions(markers: Marker[]) {
-  const versions = new Set<string>();
+  const versions = new Map<string, number>();
   const notes = new Map<string, number>();
-  for (const { noteId, version, at } of markers) {
-    if (version) versions.add(version);
+  for (const { noteId, version, date, at } of markers) {
+    if (version) versions.set(version, date ?? Infinity);
     if (noteId) notes.set(noteId, Math.max(at, notes.get(noteId) || 0));
   }
   return (id: string, noteId: string, dateModified: number) =>
-    versions.has(id) || (notes.get(noteId) || 0) >= dateModified;
+    (versions.get(id) || 0) >= dateModified ||
+    (notes.get(noteId) || 0) >= dateModified;
 }
 
 /** Adds what is new: for a note, only its latest marker matters. */
@@ -980,8 +997,15 @@ function addMarkers(to: Marker[], from: Marker[]) {
     const known = to.find((m) =>
       marker.version ? m.version === marker.version : m.noteId === marker.noteId
     );
-    if (!known) to.push(marker);
-    else if (marker.at > known.at) known.at = marker.at;
+    if (!known) {
+      to.push({ ...marker });
+      continue;
+    }
+    known.at = Math.max(known.at, marker.at);
+    // one without a date is for all states
+    if (known.date === undefined || marker.date === undefined)
+      delete known.date;
+    else known.date = Math.max(known.date, marker.date);
   }
 }
 

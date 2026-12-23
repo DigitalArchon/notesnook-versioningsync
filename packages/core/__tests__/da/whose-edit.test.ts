@@ -33,6 +33,8 @@ import {
   open,
   p,
   pass,
+  receive,
+  receiveChunk,
   received,
   runAll,
   send,
@@ -335,3 +337,111 @@ test.each([1, 2, 3, 4, 5, 6, 87, 91])(
     }
   }
 );
+
+test("versions from before history sync was on are there once, however long ago", async () => {
+  const {
+    all: [a, b]
+  } = await computers(2);
+  for (const { db } of [a, b]) db.options.daSyncHistory = () => false;
+  await type(a, "0", "base", 13 * MINUTE);
+  await arrive(b, await send(a));
+  // the first two are before the end of five minutes, the others after it
+  for (const text of ["one", "one two", "all of it", "else"]) {
+    await type(a, "1", text, 90 * SECOND);
+    await arrive(b, await send(a));
+  }
+  expect((await received(b)).length).toBeGreaterThan(1);
+  pass(40 * 24 * 60 * MINUTE);
+  await a.db.noteHistory.cleanup();
+
+  for (const { db } of [a, b]) db.options.daSyncHistory = () => true;
+  await runAll(a, b);
+  for (const each of [a, b])
+    expect(await texts(each, NOTE)).toEqual(["base", "else"]);
+});
+
+test("an edit sent while the next one is saved is known as part of its version", async () => {
+  const { a, b } = await started();
+  await type(a, "1", "one", 0);
+  const { collection } = a.db.content;
+  const { unsynced } = collection;
+  collection.unsynced = async function* (...args) {
+    collection.unsynced = unsynced;
+    for await (const chunk of unsynced.apply(collection, args)) {
+      pass(SECOND);
+      await type(a, "1", "one two", SECOND);
+      yield chunk;
+    }
+  };
+  // read before that
+  const sent = await send(a);
+  expect(sent.content.data).toContain("one<");
+  pass(MINUTE);
+  for (const text of ["three", "four"]) {
+    await type(a, "1", text, 20 * SECOND);
+    await send(a);
+  }
+  await arrive(b, sent);
+  await runAll(a, b);
+  expect(await texts(b, NOTE)).toEqual(["base", "four"]);
+});
+
+test("a deleted version takes no later edit of its five minutes along", async () => {
+  for (const isHeard of [true, false]) {
+    const { a, b, base } = await started();
+    const one = onPhone(base, "one");
+    for (const each of [a, b]) await arrive(each, one);
+    await runAll(a, b);
+    await a.db.noteHistory.remove((await received(a))[0]);
+    pass(SECOND);
+    if (isHeard) await runAll(a, b);
+    pass(MINUTE);
+    const two = onPhone(base, "two");
+    for (const each of [a, b]) await arrive(each, two);
+    await runAll(a, b);
+    await runAll(a, b);
+    for (const each of [a, b])
+      expect(await texts(each, NOTE)).toEqual(["base", "two"]);
+  }
+});
+
+test("a version deleted while it is written to is there again with what follows", async () => {
+  const { a, b } = await started();
+  await type(a, "1", "one");
+  await runAll(a, b);
+  await b.db.noteHistory.remove(`${NOTE}_from-computera-1`);
+  pass(SECOND);
+  await runAll(b, a);
+  expect(await texts(a, NOTE)).toEqual(["base"]);
+  await type(a, "1", "one two");
+  await runAll(a, b);
+  await runAll(a, b);
+  for (const each of [a, b])
+    expect(await texts(each, NOTE)).toEqual(["base", "one two"]);
+});
+
+test("a version goes to the others with the title that came right after its text", async () => {
+  const { a, b, base } = await started();
+  const { note, content } = onPhone(base, { text: "phone", title: "Journey" });
+  await receiveChunk(b, "content", { ...content, synced: undefined });
+  await runAll(b, a);
+  await receive(b, "note", { ...note, synced: undefined });
+  await runAll(b, a);
+  for (const each of [a, b])
+    expect(await list(each)).toEqual(["Trip: base", "Journey: phone"]);
+});
+
+test("two edits of the same moment end as one and the same on all computers", async () => {
+  const { a, b, base } = await started();
+  await arrive(a, onPhone(base, "phone"));
+  await arrive(b, onPhone(base, "tablet"));
+  await runAll(a, b);
+  await runAll(a, b);
+  expect(await list(a)).toHaveLength(2);
+  expect(await list(b)).toEqual(await list(a));
+  expect(await b.sync.run()).toMatchObject({
+    received: 0,
+    removed: 0,
+    sent: 0
+  });
+});

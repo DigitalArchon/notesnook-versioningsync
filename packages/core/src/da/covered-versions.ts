@@ -19,20 +19,26 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 import type Database from "../api/index.js";
 import { ContentItem, SessionContentItem } from "../types.js";
+import { makeSessionContentId } from "../utils/id.js";
 import {
   ReceivedVersion,
   Revisions,
   allSetAside,
   deleteReceived,
+  isReceivedSession,
   isSetAside,
   moveReceived,
   readReceived
 } from "./received-versions.js";
-import { isSaveOfAVersion, receivedSaves } from "./version-saves.js";
+import { isSaveOfAVersion, partsOfVersions } from "./version-saves.js";
 import { parse, sameData } from "./version-text.js";
 
 /** An edit is dated before the version of it is written, by what saving takes. */
 const SAVING = 10 * 1000;
+/** What it can take at most, with large files in the note. */
+const LONGEST_SAVING = 60 * 60 * 1000;
+/** For how long a version can be written to: five minutes, and some to spare. */
+const LONGEST_VERSION = 24 * 60 * 60 * 1000;
 
 /**
  * With history sync, an edit made on one computer reaches another twice: as the
@@ -68,24 +74,26 @@ function isSame(
   return !!one && !!other && sameData(one, other);
 }
 
+/** Which versions to look at: some, or all that were written to since a time. */
+export type Compared = { versionIds: string[] } | { since: number };
+
 /**
  * Deletes the received versions that a computer's own version covers, here
  * only: each computer does this by itself, so the others need not be told.
  * An edit that one of them had replaced takes its place again.
  *
- * `compared` has the pairs that stay, so that none is compared again. `check`
- * is called before each and before it is final, and ends it by throwing.
- * Returns the IDs of the deleted ones that were shown.
+ * `check` is called before each and before it is final, and ends it by
+ * throwing. Returns the IDs of the deleted ones that were shown.
  */
 export async function dropCovered(
   db: Database,
-  compared: Set<string>,
-  check: () => void,
-  noteIds?: string[]
+  compared: Compared,
+  check: () => void
 ) {
-  const covered = new Set(await receivedSaves(db, noteIds));
-  for (const id of await identical(db, compared, check, noteIds))
-    covered.add(id);
+  const pairs = await madeTogether(db, compared);
+  check();
+  const covered = await partsOfVersions(db, pairs);
+  await addIdentical(db, pairs, covered, check);
 
   const dropped: string[] = [];
   for (const id of covered) {
@@ -121,53 +129,89 @@ async function takeBack(tx: Database, id: string) {
   }
 }
 
-/** The received versions that are the same as one a computer made then. */
-async function identical(
-  db: Database,
-  compared: Set<string>,
-  check: () => void,
-  noteIds?: string[]
-) {
-  const pairs = await db
+type Pair = {
+  received: string;
+  date: number;
+  version: string;
+  versionCreated: number;
+};
+
+/** The received versions, each with those a computer was writing at the time. */
+async function madeTogether(db: Database, compared: Compared) {
+  const rows = await db
     .sql()
-    .selectFrom("notehistory as r")
-    .innerJoin("notehistory as v", "v.noteId", "r.noteId")
-    .innerJoin("sessioncontent as rc", "rc.id", "r.sessionContentId")
-    .innerJoin("sessioncontent as vc", "vc.id", "v.sessionContentId")
-    .where("r.id", "like", "%_received-%")
-    .where("v.id", "not like", "%_received-%")
-    .whereRef("r.dateModified", "<=", "v.dateModified")
-    .where((eb) =>
-      eb(eb("r.dateModified", "+", SAVING), ">=", eb.ref("v.dateCreated"))
+    .selectFrom("notehistory")
+    .where("noteId", "in", (eb) =>
+      eb
+        .selectFrom("notehistory")
+        .where((eb) =>
+          "since" in compared
+            ? eb("dateModified", ">=", compared.since)
+            : eb("id", "in", compared.versionIds)
+        )
+        .select("noteId")
     )
-    .whereRef("rc.title", "is", "vc.title")
-    .where("r.noteId", "not in", (eb) =>
+    .where("noteId", "not in", (eb) =>
       eb.selectFrom("notes").where("localOnly", "==", true).select("id")
     )
-    .$if(!!noteIds, (qb) => qb.where("r.noteId", "in", noteIds as string[]))
-    .select([
-      "r.id as received",
-      "r.dateModified as receivedDate",
-      "v.id as version",
-      "v.dateModified as versionDate",
-      "rc.id as receivedContent",
-      "vc.id as versionContent"
-    ])
+    .orderBy("noteId")
+    .orderBy("dateModified")
+    // a received one comes before what was written to last at the same moment
+    .orderBy((eb) => eb("id", "not like", "%_received-%"))
+    .select(["id", "noteId", "dateCreated", "dateModified"])
     .execute();
-  const same = new Set<string>();
-  for (const pair of pairs) {
-    const key = Object.values(pair).slice(0, 4).join(" ");
-    if (compared.has(key)) continue;
-    check();
-    const data = await db
-      .sql()
-      .selectFrom("sessioncontent")
-      .where("id", "in", [pair.receivedContent, pair.versionContent])
-      .select("data")
-      .execute();
-    if (data.length === 2 && isSame(data[0].data, data[1].data))
-      same.add(pair.received);
-    else compared.add(key);
+  const ids = new Set("since" in compared ? [] : compared.versionIds);
+  const isCompared = (row: (typeof rows)[number]) =>
+    "since" in compared
+      ? (row.dateModified as number) >= compared.since
+      : ids.has(row.id);
+
+  const pairs: Pair[] = [];
+  for (const [i, row] of rows.entries()) {
+    if (!isReceivedSession(row.id)) continue;
+    const date = row.dateModified as number;
+    for (let j = i + 1; j < rows.length; j++) {
+      const { id, noteId, dateCreated, dateModified } = rows[j];
+      if (noteId !== row.noteId) break;
+      if ((dateModified as number) > date + LONGEST_VERSION) break;
+      const versionCreated = dateCreated as number;
+      if (
+        !isReceivedSession(id) &&
+        versionCreated <= date + LONGEST_SAVING &&
+        (isCompared(row) || isCompared(rows[j]))
+      )
+        pairs.push({ received: row.id, date, version: id, versionCreated });
+    }
   }
-  return same;
+  return pairs;
+}
+
+/** Adds the received ones that are the same as one a computer made then. */
+async function addIdentical(
+  db: Database,
+  pairs: Pair[],
+  covered: Set<string>,
+  check: () => void
+) {
+  for (const { received, date, version, versionCreated } of pairs) {
+    if (covered.has(received) || versionCreated > date + SAVING) continue;
+    check();
+    const [one, other] = await Promise.all(
+      [received, version].map((id) =>
+        db
+          .sql()
+          .selectFrom("sessioncontent")
+          .where("id", "==", makeSessionContentId(id))
+          .select(["title", "data"])
+          .executeTakeFirst()
+      )
+    );
+    if (
+      one &&
+      other &&
+      (one.title || "") === (other.title || "") &&
+      isSame(one.data, other.data)
+    )
+      covered.add(received);
+  }
 }

@@ -45,6 +45,11 @@ type Received = {
   local: ContentItem;
 };
 
+const beingReceived = new WeakMap<Database, Set<string>>();
+/** Whether a note's text has come in a fetch that can still bring its title. */
+export const isBeingReceived = (db: Database, noteId: string) =>
+  !!beingReceived.get(db)?.has(noteId);
+
 /**
  * "Fuller version history" (DA Config).
  *
@@ -74,7 +79,9 @@ export class ReceivedHistory {
   private locked = new Set<string>();
   private toClear = new Set<string>();
 
-  constructor(private readonly db: Database) {}
+  constructor(private readonly db: Database) {
+    beingReceived.set(db, new Set());
+  }
 
   private get enabled() {
     return !!this.db.options.daFullerHistory?.();
@@ -159,41 +166,15 @@ export class ReceivedHistory {
     if (sameData(remote.data, local.data)) return;
 
     const title = (await this.db.notes.collection.get(noteId))?.title || "";
+    beingReceived.get(this.db)?.add(noteId);
     // what is replaced may itself have been received, and not be in history
-    if (!(await isInHistory(this.db, noteId, local.data)))
-      await this.add(noteId, local, this.titles.get(noteId)?.previous ?? title);
-    if (await this.add(noteId, remote, title))
+    await keepInHistory(
+      this.db,
+      local,
+      this.titles.get(noteId)?.previous ?? title
+    );
+    if (await addReceived(this.db, remote, title))
       this.kept.set(noteId, editedAt(remote));
-  }
-
-  /** Tells whether this made a version: there can be no need for one. */
-  private async add(
-    noteId: string,
-    content: Pick<
-      ContentItem,
-      "data" | "type" | "locked" | "dateEdited" | "dateModified"
-    >,
-    title: string
-  ) {
-    const date = editedAt(content);
-    const id = receivedId(noteId, date);
-    const { data, type } = content;
-    const version = {
-      noteId,
-      date,
-      data,
-      type,
-      title,
-      locked: !!content.locked
-    };
-    return await this.db.transaction(async (tx) => {
-      if (await findReceived(tx, id, date)) return false;
-      if (await isCovered(tx, version)) return false;
-      const revisions = await Revisions.load(tx);
-      const placed = await placeReceived(tx, revisions, id, version);
-      await revisions.save(tx);
-      return !!placed;
-    });
   }
 
   private async setTitle(noteId: string, date: number, title: string) {
@@ -213,6 +194,16 @@ export class ReceivedHistory {
    * goes last.
    */
   async finish() {
+    const noteIds = beingReceived.get(this.db);
+    const finished = [...(noteIds || [])];
+    try {
+      await this.finishHistory();
+    } finally {
+      for (const noteId of finished) noteIds?.delete(noteId);
+    }
+  }
+
+  private async finishHistory() {
     const { titles, kept, toClear, locked } = this;
     this.locked = new Set();
     this.titles = new Map();
@@ -250,9 +241,9 @@ export class ReceivedHistory {
         if (edited !== undefined) await this.setTitle(noteId, edited, previous);
         const content = await this.db.content.findByNoteId(noteId);
         if (content)
-          await this.add(
-            noteId,
-            { ...content, dateEdited: date, dateModified: date },
+          await addReceived(
+            this.db,
+            { ...content, noteId, dateEdited: date, dateModified: date },
             title
           );
       }
@@ -260,6 +251,34 @@ export class ReceivedHistory {
       this.logger.error(e, "Couldn't finish the received history");
     }
   }
+}
+
+type Text = Pick<
+  ContentItem,
+  "noteId" | "data" | "type" | "locked" | "dateEdited" | "dateModified"
+>;
+
+/** Tells whether this made a version: there can be no need for one. */
+async function addReceived(db: Database, content: Text, title: string) {
+  const { noteId, data, type } = content;
+  const date = editedAt(content);
+  const id = receivedId(noteId, date);
+  const locked = !!content.locked;
+  const version = { noteId, date, data, type, title, locked };
+  return await db.transaction(async (tx) => {
+    if (await findReceived(tx, id, date)) return false;
+    if (await isCovered(tx, version)) return false;
+    const revisions = await Revisions.load(tx);
+    const placed = await placeReceived(tx, revisions, id, version);
+    await revisions.save(tx);
+    return !!placed;
+  });
+}
+
+/** Makes a version of a text about to be replaced, unless there is one. */
+export async function keepInHistory(db: Database, content: Text, title = "") {
+  if (!(await isInHistory(db, content.noteId, content.data)))
+    await addReceived(db, content, title);
 }
 
 /** Whether one of the note's latest versions has this very content. */
