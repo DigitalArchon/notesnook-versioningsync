@@ -48,7 +48,8 @@ What makes it so:
 - **The build has no network.** Everything is fetched and checked first, then the container that
   builds is started without a network, so anything not pinned stops the build.
 - **Time and place are taken out.** Every timestamp is the commit's, and the build fails if a build
-  folder's name is left anywhere in the AppImage.
+  folder's name is left anywhere in the AppImage. `check` makes its second build under a date more
+  than a year later.
 - **It fails rather than differ.** Notesnook's installer carries on when one of its patches to a
   dependency can't be applied. This build allows only the three known not to matter to the app
   ([`appimage/build.sh`](appimage/build.sh) says why), and stops at any other.

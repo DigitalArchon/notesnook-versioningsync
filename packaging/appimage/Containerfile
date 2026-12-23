@@ -17,6 +17,6 @@ RUN rm -f /etc/apt/sources.list && printf '%s\n' \
  && apt-get update -o Acquire::Retries=3 \
  && apt-get install -y --no-install-recommends -o Acquire::Retries=3 \
       ca-certificates curl xz-utils git python3 make gcc g++ clang-15 binutils file \
-      squashfs-tools desktop-file-utils zsync \
+      squashfs-tools desktop-file-utils zsync faketime \
  && rm /etc/apt/apt.conf.d/99hostca /hostca.crt \
  && rm -rf /var/lib/apt/lists/*

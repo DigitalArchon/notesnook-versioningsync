@@ -90,10 +90,12 @@ case "$mode" in
         run build "$DIST" --network=none ;;
     check)
         # one after the other, as each needs several GB of memory; the second on two CPUs (work
-        # finishes in another order; taskset, as rootless Podman often can't limit them) and
-        # under another machine name
+        # finishes in another order; taskset, as rootless Podman often can't limit them), under
+        # another machine name, and 400 days from now (another year too; NO_FAKE_STAT, as faketime
+        # would otherwise also shift the times read from files, which are the commit's)
         run build "$WORK/a" --network=none
-        run build "$WORK/b" --network=none -e ON="taskset -c 0,1" --hostname=another-machine
+        run build "$WORK/b" --network=none -e NO_FAKE_STAT=1 \
+            -e ON="taskset -c 0,1 faketime -f +400d" --hostname=another-machine
         a="$(cut -d' ' -f1 "$WORK"/a/*.sha256)"; b="$(cut -d' ' -f1 "$WORK"/b/*.sha256)"
         if [ "$a" = "$b" ] && cmp -s "$WORK"/a/*.zsync "$WORK"/b/*.zsync; then
             cp "$WORK"/a/* "$DIST"/
