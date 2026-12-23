@@ -184,3 +184,56 @@ test("a late answer after a stalled flush cannot publish a file", async () => {
   await closed;
   expect(await fs.promises.readdir(folder.path)).not.toContain(filename);
 });
+
+test("a large backup goes to the disk bit by bit, not all at the end", async () => {
+  const sizes = { write: 0, waiting: 0, most: 0 };
+  const { write, fdatasync, fsync } = fs;
+  vi.spyOn(fs, "write").mockImplementation(((
+    fd: number,
+    data: Buffer,
+    ...rest: any[]
+  ) => {
+    sizes.write = Math.max(sizes.write, data.length);
+    sizes.waiting += data.length;
+    sizes.most = Math.max(sizes.most, sizes.waiting);
+    return (write as any)(fd, data, ...rest);
+  }) as any);
+  vi.spyOn(fs, "fdatasync").mockImplementation((fd, done) => {
+    sizes.waiting = 0;
+    fdatasync(fd, done);
+  });
+  let left = -1;
+  vi.spyOn(fs, "fsync").mockImplementation((fd, done) => {
+    left = sizes.waiting;
+    fsync(fd, done);
+  });
+  const id = await backups.open({ filename: "a.nnbackupz" });
+  const large = Buffer.alloc(20 * 1024 * 1024, "text");
+  for (let i = 0; i < 4; i++)
+    await backups.write({ id, chunk: large.toString("base64") });
+  await backups.close({ id });
+  const written = await readFile(join(folder.path, "a.nnbackupz"));
+  expect(written.equals(Buffer.concat(Array(4).fill(large)))).toBe(true);
+  expect(sizes.write).toBeLessThanOrEqual(1024 * 1024);
+  expect(sizes.most).toBeLessThanOrEqual(17 * 1024 * 1024);
+  expect(left).toBeGreaterThanOrEqual(0);
+  expect(left).toBeLessThanOrEqual(17 * 1024 * 1024);
+});
+
+test("what an earlier backup left behind is deleted after a day, and nothing else", async () => {
+  const part = (n: number) =>
+    `old.nnbackupz.0000000${n}-1111-4222-8333-444444444444.part`;
+  const others = ["old.nnbackupz", "mine.part", "x.nnbackupz.part"];
+  const old = new Date(Date.now() - 25 * 60 * 60 * 1000);
+  for (const name of [part(1), part(2), ...others]) {
+    await fs.promises.writeFile(join(folder.path, name), "x");
+    if (name !== part(2))
+      await fs.promises.utimes(join(folder.path, name), old, old);
+  }
+  const id = await backups.open({ filename: "a.nnbackupz" });
+  await backups.write({ id, chunk });
+  await backups.close({ id });
+  expect((await fs.promises.readdir(folder.path)).sort()).toEqual(
+    ["a.nnbackupz", part(2), ...others].sort()
+  );
+});

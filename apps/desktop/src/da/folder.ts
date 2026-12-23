@@ -32,7 +32,10 @@ type Waiting = {
 
 // Each backup has its own disposable process. Stopping history sync must not
 // affect it, nor should a stalled backup hold up a different operation.
-export function createFolderWorker() {
+export function createFolderWorker({
+  silent = "The folder isn't answering. It is tried again later.",
+  ended = "The folder couldn't be read."
+} = {}) {
   let worker: UtilityProcess | undefined;
   let waiting = new Map<number, Waiting>();
   let nextId = 1;
@@ -53,7 +56,7 @@ export function createFolderWorker() {
       else call.resolve(result);
     });
     started.on("exit", () => {
-      if (worker === started) letGo("The folder couldn't be read.");
+      if (worker === started) letGo(ended);
     });
     worker = started;
     return started;
@@ -90,10 +93,7 @@ export function createFolderWorker() {
   ): Promise<T> {
     return new Promise<T>((resolve, reject) => {
       const id = nextId++;
-      const timer = setTimeout(
-        () => letGo("The folder isn't answering. It is tried again later."),
-        timeout
-      );
+      const timer = setTimeout(() => letGo(silent), timeout);
       waiting.set(id, { run: input.run, resolve, reject, timer });
       try {
         start().postMessage({ id, operation, input });

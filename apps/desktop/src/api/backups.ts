@@ -35,6 +35,8 @@ type Backup = {
   worker: ReturnType<typeof createFolderWorker>;
 };
 const jobs = new Map<string, Backup>();
+/** What has to be written in ten seconds: characters of base64, in fours. */
+const PIECE = 1024 * 1024;
 
 async function run(id: string, operation: BackupRequest) {
   const job = jobs.get(id);
@@ -45,7 +47,7 @@ async function run(id: string, operation: BackupRequest) {
     job.worker.folderCall<void>(
       "backup",
       { ...request, run: id },
-      request.action === "abort" ? 2000 : 10000
+      ["abort", "tidy"].includes(request.action) ? 2000 : 10000
     );
   let done = false;
   try {
@@ -54,6 +56,8 @@ async function run(id: string, operation: BackupRequest) {
       if (!jobs.has(id)) throw new Error("Backup cancelled.");
       await call({ action: "publish" });
       done = true;
+      // the backup is made, whatever becomes of this
+      await call({ action: "tidy" }).catch(() => undefined);
     }
   } catch (err) {
     done = true;
@@ -98,7 +102,10 @@ export const backupsRouter = t.router({
       jobs.set(id, {
         target: backupPath,
         busy: false,
-        worker: createFolderWorker()
+        worker: createFolderWorker({
+          silent: "The backup folder isn't answering.",
+          ended: "The backup couldn't be written."
+        })
       });
       await run(id, { action: "open", target: backupPath, run: id });
       return id;
@@ -106,9 +113,10 @@ export const backupsRouter = t.router({
 
   write: t.procedure
     .input(z.object({ id: z.string(), chunk: z.string() }))
-    .mutation(({ input }) =>
-      run(input.id, { action: "write", chunk: input.chunk })
-    ),
+    .mutation(async ({ input: { id, chunk } }) => {
+      for (let i = 0; i < chunk.length; i += PIECE)
+        await run(id, { action: "write", chunk: chunk.slice(i, i + PIECE) });
+    }),
   close: t.procedure
     .input(z.object({ id: z.string() }))
     .mutation(({ input }) => run(input.id, { action: "finish" })),
