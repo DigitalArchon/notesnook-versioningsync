@@ -75,9 +75,9 @@ no window: it only passes the tool's requests to the running app, which decides 
 
 ## Beside the official app
 
-This is an app of its own, **Notesnook DA**, so you can keep the official app and compare the two, both
-open at once. It has its own data folder (`~/.config/Notesnook DA`), keyring entry and backup folder
-(`Documents/Notesnook DA/backups`), and leaves `nn://` links to the official app.
+This is an app of its own, **DA Notesnook Unofficial**, so you can keep the official app and compare the
+two, both open at once. It has its own data folder (`~/.config/Notesnook DA`), keyring entry and backup
+folder (`Documents/Notesnook DA/backups`), and leaves `nn://` links to the official app.
 
 So it starts empty. To bring your notes over, sign in to the same Notesnook account, or, without an
 account, make a backup in the official app and restore it here (Settings > Backup & export). Going back

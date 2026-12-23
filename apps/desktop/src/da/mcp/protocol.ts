@@ -17,6 +17,8 @@ You should have received a copy of the GNU General Public License
 along with this program.  If not, see <http://www.gnu.org/licenses/>.
 */
 
+import { DISPLAY_NAME } from "../fork";
+
 /**
  * The part of MCP (Model Context Protocol) a server of tools needs: JSON-RPC
  * with initialize, ping, tools/list and tools/call. Kept free of Electron and
@@ -79,7 +81,7 @@ export async function handleMessage(
         capabilities: { tools: {} },
         serverInfo: {
           name: "notesnook-da",
-          title: "Notesnook DA",
+          title: DISPLAY_NAME,
           version: serverVersion
         },
         instructions:

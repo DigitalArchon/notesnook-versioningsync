@@ -19,6 +19,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 import { app, dialog } from "electron";
 import { JSONStorage } from "../utils/json-storage";
+import { DISPLAY_NAME } from "./fork";
 
 const NEWEST = "da-newest-chromium";
 
@@ -38,7 +39,7 @@ export async function refuseNewerNotes() {
   }
   await dialog.showMessageBox({
     type: "error",
-    title: app.getName(),
+    title: DISPLAY_NAME,
     message: "A newer version of this app has opened your notes",
     detail:
       "This older version can't open them any more, and trying would make them " +

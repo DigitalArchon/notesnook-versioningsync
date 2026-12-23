@@ -19,12 +19,13 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 import { app } from "electron";
 import { existsSync, mkdirSync, rmSync, writeFileSync } from "fs";
 import path from "path";
+import { DISPLAY_NAME } from "../da/fork";
 
 const LINUX_DESKTOP_ENTRY = (hidden: boolean) => `[Desktop Entry]
 Type=Application
 Version=${app.getVersion()}
-Name=${app.getName()}
-Comment=${app.getName()} startup script
+Name=${DISPLAY_NAME}
+Comment=${DISPLAY_NAME} startup script
 Exec=${
   process.env.APPIMAGE
     ? `${process.env.APPIMAGE}${hidden ? " --hidden" : ""}`

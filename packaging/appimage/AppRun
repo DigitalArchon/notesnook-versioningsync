@@ -35,7 +35,7 @@ sandbox_blocked || exec "$APP" "$@"
 
 HELP="https://github.com/DigitalArchon/notesnook-versioningsync/blob/master/packaging/README.md"
 if [ ! -e "$ACCEPTED" ]; then
-    title="Notesnook DA (unofficial fork)"
+    title="DA Notesnook Unofficial"
     text="This system does not let Notesnook use its sandbox, which protects you if something in a note, such as a web clip, attacks the app.
 
 You can allow the sandbox instead (recommended). The steps are here:

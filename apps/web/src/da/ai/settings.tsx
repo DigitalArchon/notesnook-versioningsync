@@ -95,7 +95,7 @@ export const AIToolsSettings: SettingsGroup = {
         return (
           "Lets AI tools on this computer (Claude Code, Jan, LM Studio, " +
           "Cherry Studio and others) work with the notes you choose, and no " +
-          "others. Nothing in Notesnook DA itself uses AI. Locked notes are " +
+          "others. Nothing in this app itself uses AI. Locked notes are " +
           "never given. A note a tool reads goes wherever that tool sends " +
           "it, which can be its provider's servers." +
           (error ? `\n${error}` : "")

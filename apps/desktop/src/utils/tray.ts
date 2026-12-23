@@ -23,6 +23,7 @@ import { isFlatpak } from "./index";
 import { bringToFront } from "./bring-to-front";
 import { bridge } from "../api/bridge";
 import { closeWhenSaved } from "../da/closing";
+import { DISPLAY_NAME } from "../da/fork";
 import { strings } from "@notesnook/intl";
 
 let tray: Tray | undefined = undefined;
@@ -88,6 +89,6 @@ export function setupTray() {
   ]);
   tray.on("double-click", bringToFront);
   if (process.platform !== "darwin") tray.on("click", bringToFront);
-  tray.setToolTip(app.getName());
+  tray.setToolTip(DISPLAY_NAME); // DA fork: the name people see
   tray.setContextMenu(contextMenu);
 }

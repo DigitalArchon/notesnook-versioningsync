@@ -25,6 +25,13 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 export const IS_DA_FORK = true;
 
 /**
+ * The name people see, as in the web app (APP_TITLE in its vite.config.ts) and
+ * the menu entry. app.getName() stays "Notesnook DA": the data folder and the
+ * keyring entry are found by it.
+ */
+export const DISPLAY_NAME = "DA Notesnook Unofficial";
+
+/**
  * Upstream downloads spell-check dictionaries over plain http
  * (http://dictionaries.notesnook.com/, which only redirects to https). The fork
  * asks for https from the start, so nothing on the way can swap the file.

@@ -1,5 +1,5 @@
-Notesnook DA can keep version history the same on your computers through Tor. For that it brings
-tor @TOR_VERSION@, unmodified, from the Tor Project's own package for Ubuntu 22.04 (@TOR_DEB@,
+DA Notesnook Unofficial can keep version history the same on your computers through Tor. For that
+it brings tor @TOR_VERSION@, unmodified, from the Tor Project's own package for Ubuntu 22.04 (@TOR_DEB@,
 from https://deb.torproject.org/torproject.org, signed by the Tor Project), with the libraries it
 loads, unmodified, from Ubuntu 22.04's packages. Both are in usr/lib/tor. Tor is a program of its
 own, which the app starts only once you have chosen it in DA Config.

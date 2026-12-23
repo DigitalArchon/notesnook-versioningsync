@@ -24,8 +24,8 @@
 >
 > With every switch off it works as Notesnook does, except that:
 >
-> - it is an app of its own, **Notesnook DA**, with its own data folder, so you can use it beside the
->   official app ([how to bring your notes over](packaging/README.md#beside-the-official-app));
+> - it is an app of its own, **DA Notesnook Unofficial**, with its own data folder, so you can use it beside
+>   the official app ([how to bring your notes over](packaging/README.md#beside-the-official-app));
 > - it never updates itself: new versions are new AppImages, from this repository's releases;
 > - it starts in dark mode, until you choose otherwise;
 > - theme updates are only looked for in the theme store, and applied only when you choose;

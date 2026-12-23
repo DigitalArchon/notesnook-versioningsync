@@ -159,12 +159,12 @@ export class Wire {
 const closed = () => new Broken("The other computer closed the connection.");
 
 // Why tor couldn't reach an onion: its own SOCKS answers (ExtendedErrors)
-const NOT_FOUND = "It isn't on, or Notesnook DA isn't running on it.";
+const NOT_FOUND = "It isn't on, or this app isn't running on it.";
 const JUST_NOW = "Tor couldn't reach it just now.";
 const NOT_ALLOWED =
   "It doesn't know this computer yet, or it was removed there.";
 const WHY: Record<number, string> = {
-  0x05: "Notesnook DA didn't answer on it.",
+  0x05: "This app didn't answer on it.",
   0xf0: NOT_FOUND,
   0xf1: NOT_FOUND,
   0xf4: NOT_ALLOWED,

@@ -1,6 +1,6 @@
-# Notesnook DA: security and privacy
+# DA Notesnook Unofficial: security and privacy
 
-Notesnook DA is an unofficial fork of Notesnook for the Linux desktop. Your account, sync and encryption are
+DA Notesnook Unofficial is a fork of Notesnook for the Linux desktop. Your account, sync and encryption are
 Notesnook's own and work as in its official apps. For those, see
 [Notesnook's privacy policy](https://notesnook.com/privacy) and
 [Vericrypt](https://vericrypt.notesnook.com/). This page says what the fork contacts, what it adds, and where

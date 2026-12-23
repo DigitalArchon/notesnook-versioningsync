@@ -1,6 +1,6 @@
 [Desktop Entry]
 Type=Application
-Name=Notesnook DA
+Name=DA Notesnook Unofficial
 GenericName=Notes
 Comment=Your private note taking space (unofficial fork by Digital Archon)
 Exec=notesnook-da %U

@@ -671,7 +671,7 @@ export class Peers extends EventEmitter {
       throw new WireError(why);
     };
     if (hello.t !== "hello" || hello.v !== VERSION)
-      return refuse("Its Notesnook DA is another version. Update both.");
+      return refuse("It has another version of this app. Update both.");
     const member = this.others().find(({ id }) => id === hello.id);
     if (!member) return refuse("It doesn't have this computer on its list.");
     const secret = this.secretWith(member);
