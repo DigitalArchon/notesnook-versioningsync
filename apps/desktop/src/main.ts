@@ -162,6 +162,11 @@ async function createWindow() {
   createIPCHandler({ router, windows: [mainWindow] });
   setupCheckout(mainWindow);
   globalThis.window = mainWindow;
+  // DA fork: at once, as it can be used and closed before all of it is loaded
+  mainWindow.once("closed", () => {
+    globalThis.window = null;
+  });
+  saveBeforeClosing(mainWindow);
   mainWindow.setMenuBarVisibility(false);
   mainWindowState.manage(mainWindow);
 
@@ -183,8 +188,6 @@ async function createWindow() {
 
   await AssetManager.loadIcons();
   setupDesktopIntegration(config.desktopSettings);
-  // DA fork: after it, as closing to the tray closes nothing
-  saveBeforeClosing(mainWindow);
 
   mainWindow.webContents.session.setPermissionRequestHandler(
     (webContents, permission, callback) => {
@@ -204,9 +207,6 @@ async function createWindow() {
      */
     mainWindow.setSkipTaskbar(false)
   );
-  mainWindow.once("closed", () => {
-    globalThis.window = null;
-  });
 
   setupMenu();
   setupJumplist();
