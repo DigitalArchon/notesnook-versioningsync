@@ -53,7 +53,8 @@ With every switch off it works as Notesnook does, except for what follows.
 - It is built on Electron 44, which still gets security fixes. The version Notesnook 3.4.15 uses, 37, no longer does.
 - If your system blocks the sandbox that contains attacks from web content, as Ubuntu does, it asks you instead of
   starting without it ([how to allow it](packaging/README.md#the-sandbox)).
-- If the system's keyring is locked, it says so and what to do, and asks before it deletes anything.
+- If the system's keyring is locked, or another program keeps it busy, it says so and what to do, and asks before it
+  deletes anything.
 - An older version may refuse notes that a newer one has opened, as opening them could make them unreadable. It says
   so and changes nothing.
 - It starts in dark mode, until you choose otherwise.

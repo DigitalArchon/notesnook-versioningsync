@@ -49,8 +49,8 @@ of Notesnook's addresses failed, how and when, to Cloudflare. Nothing of your no
 In `~/.config/Notesnook DA`:
 
 - **your notes,** in an encrypted database. Its key is kept in your desktop's keyring, such as KDE Wallet or GNOME
-  Keyring. While that is locked, the app can't open your notes, and says so. Without a keyring, only an app lock
-  (Settings > App lock) keeps them from someone who can read your files;
+  Keyring. While that is locked or busy, the app can't open your notes, and says so. Without a keyring, only an app
+  lock (Settings > App lock) keeps them from someone who can read your files;
 - **versions,** in the same database. Those of a locked note are encrypted with the vault's password (see [The vault](#the-vault));
 - **the rules for AI tools,** and a log of what they read and changed, with the notes' titles. It is in the
   database too. A tool's key is kept only as a hash;
