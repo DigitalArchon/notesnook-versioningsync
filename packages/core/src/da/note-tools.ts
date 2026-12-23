@@ -77,7 +77,12 @@ const limit = {
   type: "integer",
   minimum: 1,
   maximum: MAX_NOTES,
-  description: "At most this many (default 10)"
+  description: `At most this many (default 10, no more than ${MAX_NOTES} at a time)`
+};
+const offset = {
+  type: "integer",
+  minimum: 0,
+  description: "How many to skip, to go on where the last answer said"
 };
 const reads = { readOnlyHint: true, openWorldHint: false };
 const writes = {
@@ -95,7 +100,8 @@ const READ_TOOLS: ToolDefinition[] = [
       type: "object",
       properties: {
         query: { type: "string", description: "Words to look for" },
-        limit
+        limit,
+        offset
       },
       required: ["query"]
     },
@@ -104,13 +110,14 @@ const READ_TOOLS: ToolDefinition[] = [
   {
     name: "list_notes",
     description:
-      "List the user's notes, last edited first. Give a notebook or a tag for only the notes in it.",
+      "List the user's notes, last edited first. Give a notebook or a tag for only the notes in it. The answer says how many there are if it doesn't have them all.",
     inputSchema: {
       type: "object",
       properties: {
         notebook: { type: "string", description: "A notebook's name or id" },
         tag: { type: "string", description: "A tag's name or id" },
-        limit
+        limit,
+        offset
       }
     },
     annotations: reads
@@ -237,19 +244,18 @@ export class NoteTools {
         case "search_notes":
           return await this.search(
             text(args.query, "query"),
-            count(args.limit)
+            count(args.limit),
+            start(args.offset)
           );
         case "list_notes":
           return await this.list(
             optional(args.notebook),
             optional(args.tag),
-            count(args.limit)
+            count(args.limit),
+            start(args.offset)
           );
         case "read_note":
-          return await this.read(
-            text(args.id, "id"),
-            Math.max(0, Number(args.offset) || 0)
-          );
+          return await this.read(text(args.id, "id"), start(args.offset));
         case "list_notebooks":
           return await this.listNotebooks();
         case "list_tags":
@@ -280,24 +286,31 @@ export class NoteTools {
     }
   }
 
-  private async search(query: string, limit: number): Promise<ToolResult> {
+  private async search(
+    query: string,
+    limit: number,
+    offset: number
+  ): Promise<ToolResult> {
     const ids = await this.db.lookup.notes(query).ids();
-    const notes = await this.readable(ids, limit);
+    const { notes, total } = await this.readable(ids, limit, offset);
     this.hooks.used(`searched for "${query.slice(0, 80)}"`, notes);
-    if (!notes.length) return { text: "No notes found." };
+    if (!notes.length) return { text: noneAt(total) };
     const found = await Promise.all(
       notes.map(
         async (note) =>
           `${await this.describe(note)}\n${await this.snippet(note, query)}`
       )
     );
-    return { text: found.join("\n\n") };
+    return {
+      text: `${found.join("\n\n")}${whichOf(offset, notes.length, total)}`
+    };
   }
 
   private async list(
     notebook: string | undefined,
     tag: string | undefined,
-    limit: number
+    limit: number,
+    offset: number
   ): Promise<ToolResult> {
     let ids: string[];
     if (notebook) {
@@ -316,7 +329,7 @@ export class NoteTools {
         : [];
     } else ids = [];
     const sorted = await this.newestFirst(notebook || tag ? ids : undefined);
-    const notes = await this.readable(sorted, limit);
+    const { notes, total } = await this.readable(sorted, limit, offset);
     this.hooks.used(
       notebook
         ? `listed notebook "${notebook}"`
@@ -326,11 +339,10 @@ export class NoteTools {
       notes
     );
     // a notebook it can't see anything in is the same as none of that name
-    if (!notes.length) return { text: "No notes found." };
+    if (!notes.length) return { text: noneAt(total) };
+    const lines = await Promise.all(notes.map((note) => this.describe(note)));
     return {
-      text: (await Promise.all(notes.map((note) => this.describe(note)))).join(
-        "\n"
-      )
+      text: `${lines.join("\n")}${whichOf(offset, notes.length, total)}`
     };
   }
 
@@ -560,19 +572,16 @@ export class NoteTools {
     return note;
   }
 
-  private async readable(ids: string[], limit: number): Promise<Note[]> {
+  /** Some of the notes the tool may read, and how many of those there are. */
+  private async readable(ids: string[], limit: number, offset: number) {
+    const levels = await this.access.levels(ids);
+    const readable = ids.filter((id) => (levels.get(id) ?? "none") !== "none");
     const notes: Note[] = [];
-    for (let i = 0; i < ids.length && notes.length < limit; i += 100) {
-      const batch = ids.slice(i, i + 100);
-      const levels = await this.access.levels(batch);
-      for (const noteId of batch) {
-        if (notes.length >= limit) break;
-        if ((levels.get(noteId) ?? "none") === "none") continue;
-        const note = await this.db.notes.note(noteId);
-        if (note) notes.push(note);
-      }
+    for (const id of readable.slice(offset, offset + limit)) {
+      const note = await this.db.notes.note(id);
+      if (note) notes.push(note);
     }
-    return notes;
+    return { notes, total: readable.length };
   }
 
   private async newestFirst(ids?: string[]) {
@@ -651,6 +660,16 @@ const same = (a: string, b: string) =>
   a.trim().toLowerCase() === b.trim().toLowerCase();
 const count = (value: unknown) =>
   Math.min(MAX_NOTES, Math.max(1, Math.floor(Number(value)) || 10));
+const start = (value: unknown) => Math.max(0, Math.floor(Number(value)) || 0);
+const noneAt = (total: number) =>
+  total ? `No more: there are ${total} in all.` : "No notes found.";
+/** Said when an answer doesn't have all: an AI takes what it gets for all there is. */
+function whichOf(offset: number, shown: number, total: number) {
+  if (shown >= total) return "";
+  const last = offset + shown;
+  const next = last < total ? ` For the next ones, use offset ${last}.` : "";
+  return `\n\n(These are ${offset + 1} to ${last} of ${total}.${next})`;
+}
 const optional = (value: unknown) =>
   typeof value === "string" && value.trim() ? value.trim() : undefined;
 function text(value: unknown, name: string) {

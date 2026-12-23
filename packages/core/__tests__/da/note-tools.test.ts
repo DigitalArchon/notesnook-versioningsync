@@ -210,10 +210,37 @@ test("long notes come in parts, and lists have an end", async () => {
   expect((await t.call("read_note", { id, offset })).text).not.toContain(
     "There is more"
   );
-  for (let i = 0; i < 30; i++) await add(`Note ${i}`);
-  expect(
-    (await t.call("list_notes", { limit: 1000 })).text.split("\n")
-  ).toHaveLength(20);
+});
+
+test("a list or a search says how many there are, of those it may read", async () => {
+  for (let i = 0; i < 30; i++) await add(`Note ${i}`, "About tents.");
+  const hidden = await add("Hidden", "About tents.");
+  const t = tools(profile("read", { [`note:${hidden}`]: "none" }));
+  const titles = (text: string) => text.match(/^.*(?= \[id: )/gm) || [];
+  for (const [name, args] of [
+    ["list_notes", {}],
+    ["search_notes", { query: "tents" }]
+  ] as const) {
+    const first = (await t.call(name, { ...args, limit: 1000 })).text;
+    expect(titles(first)).toHaveLength(20);
+    expect(first).toContain(
+      "(These are 1 to 20 of 30. For the next ones, use offset 20.)"
+    );
+    const rest = (await t.call(name, { ...args, limit: 20, offset: 20 })).text;
+    expect(titles(rest)).toHaveLength(10);
+    expect(rest).toContain("(These are 21 to 30 of 30.)");
+    const all = new Set([...titles(first), ...titles(rest)]);
+    expect(all.size).toBe(30);
+    expect(all).not.toContain("Hidden");
+    expect((await t.call(name, { ...args, offset: 30 })).text).toBe(
+      "No more: there are 30 in all."
+    );
+  }
+  // one that has all of them says nothing more, and odd offsets do no harm
+  const few = (await t.call("search_notes", { query: '"Note 7"' })).text;
+  expect(few).not.toContain("These are");
+  for (const offset of [-5, "x", null, 1.5])
+    expect((await t.call("list_notes", { offset })).text).toContain(" of 30.");
 });
 
 test("tools that write are only there for a profile that may", async () => {
