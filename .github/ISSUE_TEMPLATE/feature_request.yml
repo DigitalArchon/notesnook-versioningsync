@@ -1,31 +1,20 @@
-name: Feature request
-description: Suggest a feature you are missing in Notesnook
-type: Feature
+name: Suggest an improvement
+description: Something DA Notesnook Unofficial could do, or do better
+labels: [enhancement]
 body:
   - type: markdown
     attributes:
       value: |
-        Thanks for taking the time to suggest this idea!
+        This is for **DA Notesnook Unofficial**, the fork for the Linux desktop. Notesnook's phone and web apps, its server and its plans can't be changed here, and your phone has to be able to open the same notes. Suggest changes to those to [Notesnook](https://github.com/streetwriters/notesnook/issues) itself.
   - type: textarea
-    id: problem
+    id: need
     attributes:
-      label: What problem are you facing?
-      description: Also tell us how this idea will fix the problem & what's the use case.
-      placeholder: e.g. I'm always frustrated when...
+      label: What would you like to do?
+      description: What is missing or awkward now, and when do you run into it?
     validations:
       required: true
   - type: textarea
-    id: solution
+    id: idea
     attributes:
-      label: What's the solution you'd like to see in Notesnook?
-    validations:
-      required: true
-  - type: textarea
-    id: alternatives
-    attributes:
-      label: What alternatives have you considered?
-  - type: textarea
-    id: general
-    attributes:
-      label: Additional context
-      description: Add any other context or screenshots about the feature request here.
+      label: How could it work?
+      description: If you have an idea, or know an app that does it well.

@@ -1,54 +1,68 @@
-name: Bug Report
-description: Are you facing a bug or a crash in Notesnook?
-type: Bug
+name: Report a problem
+description: Something in DA Notesnook Unofficial doesn't work as it should
+labels: [bug]
 body:
   - type: markdown
     attributes:
       value: |
-        Thanks for taking the time to fill out this bug report!
+        This is the place for problems with **DA Notesnook Unofficial**, the fork for the Linux desktop. It is not made or supported by Streetwriters, the makers of Notesnook, so please don't report them there.
+
+        **Everything here is public.** Leave out passwords, your recovery key, your account's email address and anything private from your notes, also in screenshots. Report a security problem [privately](https://github.com/DigitalArchon/notesnook-versioningsync/blob/master/SECURITY.md) instead.
   - type: textarea
     id: what-happened
     attributes:
       label: What happened?
-      description: Tell us what you were trying to do & what happened
+      description: What did you do, what did you expect, and what did the app do instead?
     validations:
       required: true
   - type: textarea
-    id: reproduction-steps
+    id: steps
     attributes:
-      label: Steps to reproduce the problem
-      description: If we can reproduce it, we can fix it
-    validations:
-      required: true
+      label: How can it be made to happen again?
+      description: Step by step, if you know. If it happened only once, say so.
   - type: input
     id: version
     attributes:
       label: Version
-      description: What version of Notesnook are you using?
-      placeholder: v1.8.10 etc
+      description: In Settings > About. If the app doesn't start, the AppImage's file name will do.
+      placeholder: 3.4.15-da1.1a2b3c4-desktop
+    validations:
+      required: true
+  - type: input
+    id: system
+    attributes:
+      label: Your system
+      description: Distribution and version, desktop, and Wayland or X11 if you know.
+      placeholder: Fedora 44, GNOME, Wayland
     validations:
       required: true
   - type: dropdown
-    id: platform
+    id: features
     attributes:
-      label: Platform/OS
-      description: What platform are you seeing the problem on?
+      label: Which parts of Settings > DA Config has it to do with?
       multiple: true
       options:
-        - Windows
-        - macOS
-        - Linux
-        - iOS
-        - Android
-        - Chrome/Chromium
-        - Firefox
-        - Safari
-        - Other browser
-    validations:
-      required: true
+        - Clearer lists
+        - Clearer search results
+        - Fuller version history
+        - Version history synced through a folder
+        - Version history synced through Tor
+        - Local access for AI tools (MCP)
+        - None of them, or I don't know
+  - type: dropdown
+    id: official-app
+    attributes:
+      label: Does it happen in Notesnook's own app too?
+      description: You needn't install it to find out.
+      options:
+        - I haven't tried
+        - "No"
+        - "Yes"
   - type: textarea
     id: logs
     attributes:
-      label: Relevant log output
-      description: Please copy and paste any relevant log output. This will be automatically formatted into code, so no need for backticks.
-      render: shell
+      label: Error message or log
+      description: >-
+        If there is one. The app's logs are in Settings > Help and support > Debug logs. Read them before you paste
+        anything: they can have file names and words you searched for in them.
+      render: text

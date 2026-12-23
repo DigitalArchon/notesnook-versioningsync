@@ -1,5 +1,8 @@
 blank_issues_enabled: true
 contact_links:
-  - name: Notesnook Discord Community
-    url: https://go.notesnook.com/discord
-    about: Reach out to us directly & discuss your issues, suggestions & other feedback!
+  - name: A security problem
+    url: https://github.com/DigitalArchon/notesnook-versioningsync/blob/master/SECURITY.md
+    about: Please report it privately, not in an issue. This page says how.
+  - name: Your Notesnook account, plan or phone app
+    url: https://notesnook.com/help/
+    about: Those are Notesnook's own. Its makers, Streetwriters, can help with them, and this fork can't.
