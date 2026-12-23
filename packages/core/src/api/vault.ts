@@ -23,13 +23,26 @@ import Database from "./index.js";
 import { EVENTS } from "../common.js";
 import { isCipher } from "../utils/crypto.js";
 import { Note, NoteContent } from "../types.js";
+import { logger } from "../logger.js";
 import { changeVaultPassword } from "../da/vault-password.js";
+import { saveKeptEdit } from "../da/kept-edits.js";
 
 export const VAULT_ERRORS = {
   noVault: "ERR_NO_VAULT",
   vaultLocked: "ERR_VAULT_LOCKED",
   wrongPassword: "ERR_WRONG_PASSWORD"
 };
+
+/** DA fork */
+export type KeptEdit = {
+  id: string;
+  content: NoteContent<false>;
+  sessionId?: string;
+  date: number;
+};
+
+/** DA fork: the vault got another key while something was being encrypted. */
+class KeyChangedError extends Error {}
 
 export default class Vault {
   private vaultPassword?: string;
@@ -39,6 +52,12 @@ export default class Vault {
   private readonly saving = new Mutex();
   /** DA fork: the vault's key when the password was last seen to open it. */
   private openedKey?: string;
+  /**
+   * DA fork: edits that couldn't be saved as the vault was locked, by note. The
+   * password having been changed on another device locks it in the middle of
+   * one. They are saved once it is open, and only ever kept in memory.
+   */
+  private readonly kept = new Map<string, KeptEdit>();
 
   private get password() {
     return this.vaultPassword;
@@ -71,6 +90,7 @@ export default class Vault {
     this.password = undefined;
     db.eventManager.subscribe(EVENTS.userLoggedOut, () => {
       this.password = undefined;
+      this.kept.clear();
     });
   }
 
@@ -98,6 +118,12 @@ export default class Vault {
   }
 
   async unlock(password: string) {
+    await this.checkPassword(password);
+    await this.saveKept();
+    return true;
+  }
+
+  private async checkPassword(password: string) {
     const vaultKey = await this.getKey();
     if (!vaultKey || !(await this.exists(vaultKey)))
       throw new Error(VAULT_ERRORS.noVault);
@@ -108,7 +134,23 @@ export default class Vault {
     }
     this.password = password;
     this.openedKey = vaultKey.cipher;
-    return true;
+  }
+
+  /** DA fork: whether what was typed last waits for the vault to be unlocked. */
+  hasKeptEdit(noteId: string) {
+    return this.kept.has(noteId);
+  }
+
+  private async saveKept() {
+    for (const edit of [...this.kept.values()]) {
+      this.kept.delete(edit.id);
+      try {
+        await saveKeptEdit(this.db, edit);
+      } catch (e) {
+        logger.error(e, "Couldn't save an edit from before the vault locked");
+        if (!this.kept.has(edit.id)) this.kept.set(edit.id, edit);
+      }
+    }
   }
 
   async changePassword(oldPassword: string, newPassword: string) {
@@ -171,15 +213,14 @@ export default class Vault {
 
     await this.db.vaults.removeAll();
     this.password = undefined;
+    this.kept.clear();
   }
 
   /**
    * Locks (add to vault) a note
    */
   async add(noteId: string) {
-    await this.saving.runExclusive(async () =>
-      this.lockNote({ id: noteId }, await this.getVaultPassword())
-    );
+    await this.lockNote({ id: noteId });
     await this.db.noteHistory.clearSessions(noteId);
   }
 
@@ -201,6 +242,10 @@ export default class Vault {
   ): Promise<(Note & { content?: NoteContent<false> }) | undefined> {
     const note = await this.db.notes.note(noteId);
     if (!note) return;
+
+    // DA fork: what was typed before the vault locked comes first
+    if (password && this.kept.size)
+      await this.unlock(password).catch(() => false);
 
     const content = await this.unlockNote(
       noteId,
@@ -228,9 +273,14 @@ export default class Vault {
     if (!note) return;
     // roll over erase timer
     this.startEraser();
-    return await this.saving.runExclusive(async () =>
-      this.lockNote(note, await this.getVaultPassword())
-    );
+    const { id, sessionId, content } = note;
+    try {
+      return await this.lockNote(note);
+    } catch (e) {
+      if (content && (e as Error).message === VAULT_ERRORS.vaultLocked)
+        this.kept.set(id, { id, sessionId, content, date: Date.now() });
+      throw e;
+    }
   }
 
   async exists(vaultKey?: Cipher<"base64">) {
@@ -253,7 +303,7 @@ export default class Vault {
     // DA fork: the password may have been changed on another device since
     if (vaultKey.cipher !== this.openedKey) {
       try {
-        await this.unlock(this.password);
+        await this.checkPassword(this.password);
       } catch {
         await this.lock();
         throw new Error(VAULT_ERRORS.vaultLocked);
@@ -263,23 +313,15 @@ export default class Vault {
     return this.password;
   }
 
-  private async encryptContent(
-    content: NoteContent<false>,
-    noteId: string,
-    password: string,
-    sessionId?: string
-  ) {
-    const encryptedContent = await this.db
+  /** DA fork: with the vault's password, for a version that isn't the note's. */
+  async encryptVersion(content: NoteContent<false>) {
+    return this.encrypt(content, await this.getVaultPassword());
+  }
+
+  private encrypt(content: NoteContent<false>, password: string) {
+    return this.db
       .storage()
       .encrypt({ password }, JSON.stringify(content.data));
-
-    return await this.db.content.add({
-      noteId,
-      sessionId,
-      data: encryptedContent,
-      dateEdited: Date.now(),
-      type: content.type
-    });
   }
 
   async decryptContent(encryptedContent: NoteContent<true>, password?: string) {
@@ -298,7 +340,29 @@ export default class Vault {
     };
   }
 
-  private async lockNote(
+  /**
+   * DA fork: nothing is written with a password the vault no longer has. If it
+   * was changed on another device during this, it is done again with the new
+   * one, or fails as the vault has to be unlocked with that first.
+   */
+  private async lockNote(item: {
+    content?: NoteContent<false>;
+    sessionId?: string;
+    id: string;
+  }) {
+    return await this.saving.runExclusive(async () => {
+      while (true) {
+        const password = await this.getVaultPassword();
+        try {
+          return await this.encryptNote(item, password);
+        } catch (e) {
+          if (!(e instanceof KeyChangedError)) throw e;
+        }
+      }
+    });
+  }
+
+  private async encryptNote(
     item: {
       content?: NoteContent<false>;
       sessionId?: string;
@@ -337,19 +401,33 @@ export default class Vault {
       });
     }
 
-    await this.db.notes.add({
-      id,
-      headline: "",
-      dateEdited: Date.now(),
-      contentId:
-        data && type
-          ? await this.encryptContent({ data, type }, id, password, sessionId)
-          : undefined
-    });
+    const encrypted =
+      data && type ? await this.encrypt({ data, type }, password) : undefined;
+    // DA fork: one time for both, by which other computers know it for one edit
+    const dateEdited = Date.now();
+    await this.db.transaction(async (tx) => {
+      const key = (await tx.vaults.default())?.key;
+      if (key?.cipher !== this.openedKey) throw new KeyChangedError();
 
-    await this.db.relations.add(vault, {
-      id,
-      type: "note"
+      await tx.notes.add({
+        id,
+        headline: "",
+        dateEdited,
+        contentId: encrypted
+          ? await tx.content.add({
+              noteId: id,
+              sessionId,
+              data: encrypted,
+              dateEdited,
+              type
+            })
+          : undefined
+      });
+
+      await tx.relations.add(vault, {
+        id,
+        type: "note"
+      });
     });
 
     return id;
@@ -371,12 +449,20 @@ export default class Vault {
 
     if (await this.db.content.preProcess(decryptedContent)) {
       if (!password) password = await this.getVaultPassword();
-      await this.encryptContent(
-        decryptedContent,
-        noteId,
-        password,
-        `${Date.now}`
-      );
+      const encrypted = await this.encrypt(decryptedContent, password);
+      await this.db.transaction(async (tx) => {
+        // DA fork: not over what came, or was saved, meanwhile
+        const latest = await tx.content.findByNoteId(noteId);
+        if (!latest?.locked || latest.data.cipher !== content.data.cipher)
+          return;
+        await tx.content.add({
+          noteId,
+          sessionId: `${Date.now()}`,
+          data: encrypted,
+          dateEdited: Date.now(),
+          type: decryptedContent.type
+        });
+      });
     }
 
     if (perm) {

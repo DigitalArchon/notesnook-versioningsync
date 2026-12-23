@@ -179,6 +179,7 @@ export class Content implements ICollection {
         await this.db.noteHistory.add(content.sessionId, {
           noteId: content.noteId,
           type: content.type,
+          dateEdited: content.dateEdited,
           ...contentData
         });
       }

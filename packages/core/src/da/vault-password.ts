@@ -22,18 +22,14 @@ import type Database from "../api/index.js";
 import { logger } from "../logger.js";
 import { ContentType } from "../types.js";
 import { isCipher } from "../utils/crypto.js";
-import { ReceivedHistory, Reencrypted } from "./received-history.js";
+import { Revisions } from "./received-versions.js";
 
-type Ready = {
-  /** The content this was made from: made again if it has changed since. */
-  from: string;
-  type: ContentType;
-  /** Missing if it opens with the new password already. */
-  data?: Cipher<"base64">;
-  versions: Reencrypted[];
-};
+type Encrypted = Cipher<"base64">;
+type LockedNote = { type: ContentType; data: Encrypted; isInVault: boolean };
+type LockedVersion = { id: string; contentId: string; state: string };
 
 const MOST_TRIES = 20;
+class Changed extends Error {}
 
 /**
  * Changes the vault's password for all of its notes at once, or not at all.
@@ -41,7 +37,12 @@ const MOST_TRIES = 20;
  * Upstream writes note after note, and the vault's key last: cut short, some
  * notes need the new password, the rest the old one, and trying again fails.
  * Here everything is encrypted first, which can take long, and then written in
- * one transaction. A note saved meanwhile is encrypted again before that.
+ * one transaction. What is saved or arrives meanwhile, a note or a version, is
+ * encrypted again before that.
+ *
+ * With "Fuller version history" the stored versions of locked notes go along:
+ * the history view would no longer open them, and restoring one would put
+ * old-password text into the note.
  *
  * `write` runs that transaction while nothing else can save to the vault. It
  * is given the new key, and tells whether the change was made.
@@ -53,45 +54,113 @@ export async function changeVaultPassword(
   oldPassword: string,
   newPassword: string,
   write: (
-    key: Cipher<"base64">,
+    key: Encrypted,
     transaction: () => Promise<boolean>
   ) => Promise<boolean>
 ) {
-  const key = await db.storage().encrypt({ password: newPassword }, check);
-  const ready = new Map<string, Ready>();
-  for (let i = 0; i < MOST_TRIES; i++) {
-    for (const [noteId, content] of (await lockedNotes(db, vaultId)).locked)
-      if (ready.get(noteId)?.from !== content.data.cipher)
-        ready.set(
-          noteId,
-          await prepare(db, noteId, content, oldPassword, newPassword)
-        );
-    const isChanged = await write(key, () =>
-      db.transaction(async (tx) => {
-        const { locked, unlocked } = await lockedNotes(tx, vaultId);
-        for (const [noteId, content] of locked)
-          if (ready.get(noteId)?.from !== content.data.cipher) return false;
+  const storage = db.storage();
+  const key = await storage.encrypt({ password: newPassword }, check);
+  const opens = (password: string, data: Encrypted) =>
+    storage.decrypt({ password }, data).catch(() => undefined);
 
-        for (const [noteId] of locked) {
-          const { data, type, versions } = ready.get(noteId) as Ready;
-          await ReceivedHistory.replace(tx, versions);
-          if (data)
-            await tx.content.add({
-              noteId,
-              sessionId: `${Date.now()}`,
-              data,
-              dateEdited: Date.now(),
-              type
-            });
-        }
-        for (const noteId of unlocked)
-          await tx.relations.unlink(
-            { id: vaultId, type: "vault" },
-            { id: noteId, type: "note" }
-          );
-        await tx.vaults.add({ id: vaultId, key });
-        return true;
-      })
+  /** What was encrypted again, by what it was made from. */
+  const notes = new Map<string, Encrypted | "is done" | "opens with neither">();
+  const versions = new Map<string, Encrypted | "left alone">();
+  const prepareNote = async (
+    noteId: string,
+    { data, isInVault }: LockedNote
+  ) => {
+    if (notes.has(data.cipher)) return;
+    const text = await opens(oldPassword, data);
+    if (text !== undefined)
+      notes.set(
+        data.cipher,
+        await storage.encrypt({ password: newPassword }, text)
+      );
+    // an earlier change was cut short after this note: it is done already
+    else if ((await opens(newPassword, data)) !== undefined)
+      notes.set(data.cipher, "is done");
+    else if (isInVault)
+      throw new Error(
+        `Could not decrypt content of note ${noteId}. Error: it opens with neither password.`
+      );
+    else {
+      logger.warn("A locked note outside the vault stays as it is", { noteId });
+      notes.set(data.cipher, "opens with neither");
+    }
+  };
+  /** In what state each version was when it was last looked at. */
+  const seen = new Map<string, { state: string; cipher?: string }>();
+  const prepareVersion = async ({ id, contentId, state }: LockedVersion) => {
+    if (seen.get(id)?.state === state) return;
+    const data = (await db.noteHistory.sessionContent.get(contentId))?.data;
+    if (!isCipher(data)) return void seen.set(id, { state });
+    seen.set(id, { state, cipher: data.cipher });
+    if (versions.has(data.cipher)) return;
+    // one that fails has the new password already, or is of an older vault
+    const text = await opens(oldPassword, data);
+    versions.set(
+      data.cipher,
+      text === undefined
+        ? "left alone"
+        : await storage.encrypt({ password: newPassword }, text)
+    );
+  };
+
+  for (let i = 0; i < MOST_TRIES; i++) {
+    for (const [noteId, note] of (await lockedNotes(db, vaultId)).locked)
+      await prepareNote(noteId, note);
+    for (const version of await lockedVersions(db))
+      await prepareVersion(version);
+
+    const isChanged = await write(key, () =>
+      db
+        .transaction(async (tx) => {
+          const { locked, unlocked } = await lockedNotes(tx, vaultId);
+          for (const { data } of locked.values())
+            if (!notes.has(data.cipher)) throw new Changed();
+          const stored = await lockedVersions(tx);
+          for (const { id, state } of stored)
+            if (seen.get(id)?.state !== state) throw new Changed();
+
+          const revisions = await Revisions.load(tx);
+          for (const { id, contentId } of stored) {
+            const cipher = seen.get(id)?.cipher;
+            const data = cipher && versions.get(cipher);
+            if (!data || data === "left alone") continue;
+            await tx.noteHistory.sessionContent.collection.update(
+              [contentId],
+              { data },
+              { modify: false, sendEvent: false }
+            );
+            revisions.set(id, { revision: revisions.of(id) + 1, local: true });
+          }
+          await revisions.save(tx);
+
+          const vault = { id: vaultId, type: "vault" as const };
+          for (const [noteId, { type, data, isInVault }] of locked) {
+            const encrypted = notes.get(data.cipher);
+            if (!encrypted || encrypted === "opens with neither") continue;
+            if (encrypted !== "is done")
+              await tx.content.add({
+                noteId,
+                sessionId: `${Date.now()}`,
+                data: encrypted,
+                dateEdited: Date.now(),
+                type
+              });
+            if (!isInVault)
+              await tx.relations.add(vault, { id: noteId, type: "note" });
+          }
+          for (const noteId of unlocked)
+            await tx.relations.unlink(vault, { id: noteId, type: "note" });
+          await tx.vaults.add({ id: vaultId, key });
+          return true;
+        })
+        .catch((e) => {
+          if (e instanceof Changed) return false;
+          throw e;
+        })
     );
     if (isChanged) return;
   }
@@ -100,58 +169,64 @@ export async function changeVaultPassword(
   );
 }
 
+/**
+ * The vault's notes, and locked ones that are in no vault: restoring a version
+ * from before a note was unlocked for good used to leave one so.
+ */
 async function lockedNotes(db: Database, vaultId: string) {
-  const locked = new Map<
-    string,
-    { type: ContentType; data: Cipher<"base64"> }
-  >();
+  const locked = new Map<string, LockedNote>();
   const unlocked: string[] = [];
   const relations = await db.relations
     .from({ id: vaultId, type: "vault" }, "note")
     .get();
-  for (const { toId: noteId } of relations) {
-    const content = await db.content.findByNoteId(noteId);
-    if (content?.locked && isCipher(content.data))
-      locked.set(noteId, { type: content.type, data: content.data });
-    else unlocked.push(noteId);
-  }
+  const strays = await db
+    .sql()
+    .selectFrom("content")
+    .where("locked", "==", true)
+    .where("noteId", "is not", null)
+    .where("noteId", "not in", (eb) =>
+      eb
+        .selectFrom("relations")
+        .where("fromType", "==", "vault")
+        .where("toType", "==", "note")
+        .where("toId", "is not", null)
+        .select("toId")
+    )
+    .select("noteId")
+    .execute();
+  for (const [noteIds, isInVault] of [
+    [relations.map((relation) => relation.toId), true],
+    [strays.map((row) => row.noteId as string), false]
+  ] as const)
+    for (const noteId of noteIds) {
+      const content = await db.content.findByNoteId(noteId);
+      if (content?.locked && isCipher(content.data))
+        locked.set(noteId, {
+          type: content.type,
+          data: content.data,
+          isInVault
+        });
+      else if (isInVault) unlocked.push(noteId);
+    }
   return { locked, unlocked };
 }
 
-async function prepare(
-  db: Database,
-  noteId: string,
-  { type, data }: { type: ContentType; data: Cipher<"base64"> },
-  oldPassword: string,
-  newPassword: string
-): Promise<Ready> {
-  const storage = db.storage();
-  const versions = await new ReceivedHistory(db).reencrypt(
-    noteId,
-    oldPassword,
-    newPassword
-  );
-  let text;
-  try {
-    text = await storage.decrypt({ password: oldPassword }, data);
-  } catch (e) {
-    // an earlier change was cut short after this note: it is done already
-    const isDone = await storage.decrypt({ password: newPassword }, data).then(
-      () => true,
-      () => false
-    );
-    if (isDone) return { from: data.cipher, type, versions };
-    logger.error(e, `Could not decrypt content of note ${noteId}`);
-    throw new Error(
-      `Could not decrypt content of note ${noteId}. Error: ${
-        (e as Error).message
-      }`
-    );
-  }
-  return {
-    from: data.cipher,
-    type,
-    versions,
-    data: await storage.encrypt({ password: newPassword }, text)
-  };
+/** All encrypted versions, those of notes no longer locked among them. */
+async function lockedVersions(db: Database): Promise<LockedVersion[]> {
+  if (!db.options.daFullerHistory?.()) return [];
+  const revisions = await Revisions.load(db);
+  const rows = await db
+    .sql()
+    .selectFrom("notehistory as v")
+    .innerJoin("sessioncontent as c", "c.id", "v.sessionContentId")
+    .where((eb) =>
+      eb.or([eb("c.locked", "==", true), eb("c.data", "like", "{%")])
+    )
+    .select(["v.id", "c.id as contentId", "v.dateModified"])
+    .execute();
+  return rows.map(({ id, contentId, dateModified }) => ({
+    id,
+    contentId,
+    state: `${dateModified}/${revisions.of(id)}`
+  }));
 }

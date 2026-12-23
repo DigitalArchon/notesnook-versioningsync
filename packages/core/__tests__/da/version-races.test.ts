@@ -17,79 +17,34 @@ You should have received a copy of the GNU General Public License
 along with this program.  If not, see <http://www.gnu.org/licenses/>.
 */
 
-import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { expect, test, vi } from "vitest";
 import {
   Computer,
   Folder,
+  MINUTE,
   NOTE,
+  SECOND,
+  arrive,
   computer,
+  computers,
+  ids,
   inFolder,
+  onPhone,
   p,
-  receive,
+  pass,
+  received,
   runAll,
+  send,
   texts,
-  write
+  type,
+  useClock
 } from "./computers.js";
 
 /**
  * The same edit comes twice, by Notesnook's sync and by history sync, and
  * either can be first. Here the clock only moves when told to.
  */
-const SECOND = 1000;
-const MINUTE = 60 * SECOND;
-const pass = (time: number) => vi.setSystemTime(Date.now() + time);
-beforeEach(() => {
-  vi.useFakeTimers({ toFake: ["Date"] });
-  // the start of five minutes for which there is one received version
-  vi.setSystemTime(Math.ceil(Date.now() / (5 * MINUTE)) * 5 * MINUTE);
-});
-afterEach(() => {
-  vi.useRealTimers();
-});
-
-async function computers(count: number, fuller = true) {
-  const folder = new Folder();
-  const ids = ["computera", "computerb", "computerc"].slice(0, count);
-  const all = await Promise.all(ids.map((id) => computer(folder, id)));
-  for (const { db } of all) db.options.daFullerHistory = () => fuller;
-  return { folder, all };
-}
-
-/** Types on a computer, as one version of its editor. */
-async function type(c: Computer, session: string, text: string, time = SECOND) {
-  await write(c, NOTE, session, text);
-  pass(time);
-}
-
-/** The note as Notesnook's server gets it, and passes it on. */
-async function send({ db }: Computer) {
-  const note = (await db.notes.collection.records([NOTE]))[NOTE] as any;
-  const stored = await db.content.collection.records([note.contentId]);
-  for (const table of ["content", "notes"] as const)
-    await db.sql().updateTable(table).set({ synced: true }).execute();
-  return JSON.parse(JSON.stringify({ note, content: stored[note.contentId] }));
-}
-async function arrive(to: Computer, { note, content }: any) {
-  await receive(to, "content", { ...content, synced: undefined });
-  await receive(to, "note", { ...note, synced: undefined });
-}
-/** What a phone makes of the note, a given time from now. */
-const onPhone = ({ note, content }: any, text: string, time = 0) => {
-  const date = Date.now() + time;
-  return {
-    note,
-    content: { ...content, data: p(text), dateEdited: date, dateModified: date }
-  };
-};
-const ids = async ({ db }: Computer) =>
-  (
-    await db.noteHistory.get(NOTE).items(undefined, {
-      sortBy: "dateModified",
-      sortDirection: "asc"
-    })
-  ).map((v) => v.id);
-const received = async (c: Computer) =>
-  (await ids(c)).filter((id) => id.includes("_received-"));
+useClock();
 
 test.each([
   "s1 s2 tor",
@@ -300,59 +255,10 @@ test("versions that came while a note was still locked here are there once it is
   expect(await b.sync.run()).toMatchObject({ received: 0 });
 });
 
-/** A version of another computer, as it is when opened to look at. */
-async function look({ db }: Computer, id: string) {
-  const session = (await db.noteHistory.session(id))!;
-  const { data, type, title } = (await db.noteHistory.content(id))!;
-  const { noteId, dateModified } = session;
-  return { data, type, title, noteId, dateModified } as Required<
-    NonNullable<Parameters<typeof db.noteHistory.restore>[1]>
-  >;
-}
 const text = async ({ db }: Computer) =>
   String((await db.content.findByNoteId(NOTE))?.data).replace(/<[^>]*>/g, "");
 const withoutIds = (html: string) =>
   html.replace(/ data-block-id="[^"]*"/g, "");
-
-test("restoring gives what was shown, though it was written to since", async () => {
-  for (const since of ["nothing", "written to", "removed"]) {
-    const {
-      all: [a, b]
-    } = await computers(2, false);
-    await type(a, "1", "good text");
-    await arrive(b, await send(a));
-    await runAll(a, b);
-    const id = `${NOTE}_from-computera-1`;
-    const shown = await look(b, id);
-    if (since === "written to") {
-      await type(a, "1", "oops");
-      await arrive(b, await send(a));
-      await runAll(a, b);
-      expect((await look(b, id)).data).toBe(p("oops"));
-    } else if (since === "removed") {
-      await b.db.noteHistory.remove(id);
-      await write(b, NOTE, "2", "oops");
-    }
-    pass(SECOND);
-    await b.db.noteHistory.restore(id, shown);
-    expect(await text(b)).toBe("good text");
-    expect((await b.db.notes.note(NOTE))?.title).toBe("Trip");
-  }
-});
-
-test("restoring puts no readable text into a note locked since", async () => {
-  const {
-    all: [a]
-  } = await computers(1, false);
-  await type(a, "1", "secret");
-  const id = `${NOTE}_1`;
-  const shown = await look(a, id);
-  await a.db.vault.create("password");
-  await a.db.vault.add(NOTE);
-  await expect(a.db.noteHistory.restore(id, shown)).rejects.toThrow("locked");
-  expect(await a.db.content.findByNoteId(NOTE)).toMatchObject({ locked: true });
-  expect(await texts(a, NOTE)).toEqual([]);
-});
 
 test.each([
   // these once left a version on one computer only
@@ -433,3 +339,113 @@ test.each([
     }
   }
 );
+
+test("renaming a locked note makes a version that reaches the others", async () => {
+  const {
+    all: [a, b]
+  } = await computers(2, false);
+  await type(a, "0", "base");
+  await a.db.vault.create("password");
+  await a.db.vault.add(NOTE);
+  pass(10 * MINUTE);
+  await arrive(b, await send(a));
+  await runAll(a, b);
+  await a.db.notes.add({ id: NOTE, sessionId: "1", title: "Renamed" });
+  pass(SECOND);
+  await runAll(a, b);
+  const id = `${NOTE}_from-computera-1`;
+  expect(await ids(b)).toEqual([id]);
+  expect(await b.db.noteHistory.session(id)).toMatchObject({ locked: true });
+  expect(await b.db.noteHistory.content(id)).toMatchObject({
+    title: "Renamed",
+    data: { cipher: expect.any(String) }
+  });
+});
+
+/** b has an edit twice: as received, and as the version a made of it. */
+async function twice() {
+  const {
+    all: [a, b]
+  } = await computers(2);
+  await type(a, "0", "base", 10 * MINUTE);
+  await arrive(b, await send(a));
+  await runAll(a, b);
+  await type(a, "1", "base, and more");
+  await arrive(b, await send(a));
+  await a.sync.run();
+  expect(await received(b)).toHaveLength(1);
+  return { a, b };
+}
+
+test("versions of a note that has become local-only are left alone", async () => {
+  const { b } = await twice();
+  await b.db.notes.localOnly(true, NOTE);
+  const before = await ids(b);
+  await type(b, "2", "base, and more");
+  await b.sync.run();
+  expect(await ids(b)).toEqual([...before, `${NOTE}_2`]);
+});
+
+test("versions dropped as they came twice are counted, for the list to be shown again", async () => {
+  const { b } = await twice();
+  expect(await b.sync.run()).toMatchObject({ received: 1, removed: 1 });
+  expect(await b.sync.run()).toMatchObject({ received: 0, removed: 0 });
+});
+
+test("history sync stopped while it compares drops nothing more", async () => {
+  const { b } = await twice();
+  const { transaction } = b.db;
+  const remove = b.db.noteHistory.collection.delete;
+  let deleted = 0;
+  // stopped in the middle of the transaction that would drop it
+  vi.spyOn(
+    Object.getPrototypeOf(b.db.noteHistory.collection),
+    "delete"
+  ).mockImplementation(function (this: any, ...args: any[]) {
+    if (this.type === "notehistory" && !deleted++) b.sync.stop();
+    return remove.apply(this, args as any);
+  });
+  expect(await b.sync.run()).toBeUndefined();
+  vi.restoreAllMocks();
+  expect(deleted).toBe(1);
+  expect(await received(b)).toHaveLength(1);
+  expect(b.db.transaction).toBe(transaction);
+});
+
+test("what two computers published while apart, one of them stops publishing", async () => {
+  const {
+    folder,
+    all: [a, b]
+  } = await computers(2);
+  await type(a, "0", "base", 10 * MINUTE);
+  const base = await send(a);
+  await arrive(b, base);
+  await runAll(a, b);
+  const phone = onPhone(base, "from the phone");
+  await arrive(a, phone);
+  await arrive(b, phone);
+  const together = new Map(folder.files);
+  await a.sync.run();
+  const ofA = new Map(folder.files);
+  folder.files = new Map(together);
+  await b.sync.run();
+  for (const [path, bytes] of ofA)
+    if (path.includes(a.id)) folder.files.set(path, bytes);
+  await runAll(a, b);
+  await runAll(a, b);
+
+  const published = (await inFolder(folder)).filter((v) =>
+    v.id.includes("_received-")
+  );
+  expect(published.map((v) => v.device)).toEqual([a.id]);
+  for (const each of [a, b]) {
+    expect(await texts(each, NOTE)).toEqual(["base", "from the phone"]);
+    expect(await each.sync.run()).toMatchObject({ received: 0, sent: 0 });
+  }
+  // the one that stopped goes on if the other's are lost
+  for (const path of folder.of(a.id)) folder.files.delete(path);
+  await b.sync.run();
+  expect((await inFolder(folder)).map((v) => v.id)).toEqual([
+    expect.stringContaining("_received-")
+  ]);
+});

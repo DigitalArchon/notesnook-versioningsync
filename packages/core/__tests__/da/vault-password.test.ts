@@ -147,3 +147,138 @@ test("a password changed on another device isn't used for saving any more", asyn
   expect(db.vault.unlocked).toBe(false);
   expect(await open(db, ids[0], "old")).toBe(p("one"));
 });
+
+/** The vault's new password arrives from another device, with the notes. */
+async function changedElsewhere(db: Database, id: string, text: string) {
+  const { encrypt } = Object.getPrototypeOf(db.storage());
+  const vault = (await db.vaults.default())!;
+  const key = await encrypt.call(
+    db.storage(),
+    { password: "new" },
+    "svvaads1212#2123"
+  );
+  await db.vaults.collection.put([{ ...vault, key, dateModified: Date.now() }]);
+  const content = (await db.content.findByNoteId(id))!;
+  const data = await encrypt.call(
+    db.storage(),
+    { password: "new" },
+    JSON.stringify(p(text))
+  );
+  const date = { dateModified: Date.now(), dateEdited: Date.now() };
+  await db.content.collection.put([{ ...content, ...date, data } as any]);
+}
+/** Runs something while the next text is being encrypted. */
+function duringEncryption(db: Database, run: () => Promise<void>) {
+  const storage = db.storage();
+  const { encrypt } = storage;
+  const spy = vi
+    .spyOn(storage, "encrypt")
+    .mockImplementationOnce(async (key, text) => {
+      const data = await encrypt.call(storage, key, text);
+      spy.mockRestore();
+      await run();
+      return data;
+    });
+}
+
+test("an edit is never saved with a password changed on another device just then", async () => {
+  const { db, ids } = await vaultOf("one");
+  duringEncryption(db, () => changedElsewhere(db, ids[0], "one"));
+  await expect(save(db, ids[0], "typed", "2")).rejects.toThrow(
+    VAULT_ERRORS.vaultLocked
+  );
+  expect(db.vault.unlocked).toBe(false);
+  expect(await open(db, ids[0], "new")).toBe(p("one"));
+
+  // what was typed is there once the vault is open again
+  expect(db.vault.hasKeptEdit(ids[0])).toBe(true);
+  await expect(db.vault.unlock("old")).rejects.toThrow();
+  const note = await db.vault.open(ids[0], "new");
+  expect(note?.content?.data).toContain("typed");
+  expect(await open(db, ids[0], "new")).toBe(p("typed"));
+  expect(db.vault.hasKeptEdit(ids[0])).toBe(false);
+});
+
+test("an edit that had to wait becomes a version if the note was edited elsewhere since", async () => {
+  const { db, ids } = await vaultOf("one");
+  duringEncryption(db, () => changedElsewhere(db, ids[0], "one"));
+  await expect(save(db, ids[0], "typed", "2")).rejects.toThrow();
+  await new Promise((resolve) => setTimeout(resolve, 5));
+  await changedElsewhere(db, ids[0], "edited on the phone");
+  await db.vault.unlock("new");
+  expect(await open(db, ids[0], "new")).toBe(p("edited on the phone"));
+  const versions = await db.noteHistory.get(ids[0]).items();
+  const texts = await Promise.all(
+    versions.map(async ({ id }) =>
+      db.vault
+        .decryptContent((await db.noteHistory.content(id)) as any, "new")
+        .then((content) => content.data)
+        .catch(() => "")
+    )
+  );
+  expect(texts).toContain(p("typed"));
+});
+
+test("a note isn't locked with a password changed on another device just then", async () => {
+  const { db, ids } = await vaultOf("one");
+  const id = (await db.notes.add({
+    title: "Another",
+    content: { type: "tiptap", data: p("another") }
+  }))!;
+  duringEncryption(db, () => changedElsewhere(db, ids[0], "one"));
+  await expect(db.vault.add(id)).rejects.toThrow(VAULT_ERRORS.vaultLocked);
+  expect((await db.content.findByNoteId(id))?.locked).toBeFalsy();
+  await db.vault.unlock("new");
+  await db.vault.add(id);
+  expect(await open(db, id, "new")).toBe(p("another"));
+});
+
+test("versions that arrive during the change get the new password too", async () => {
+  const { db, ids } = await vaultOf("one", "two");
+  const storage = db.storage();
+  const { encrypt } = storage;
+  const version = (id: string) =>
+    db.noteHistory.content(id).then((content) => content as any);
+  let arrived = "";
+  const spy = vi
+    .spyOn(storage, "encrypt")
+    .mockImplementation(async (key, text) => {
+      const data = await encrypt.call(storage, key, text);
+      if (key.password === "new" && text.includes("two") && !arrived) {
+        arrived = `${ids[0]}_from-computerb-1`;
+        const old = JSON.stringify(p("arrived"));
+        await db.noteHistory.add("from-computerb-1", {
+          noteId: ids[0],
+          type: "tiptap",
+          data: await encrypt.call(storage, { password: "old" }, old),
+          locked: true
+        });
+      }
+      return data;
+    });
+  await db.vault.changePassword("old", "new");
+  spy.mockRestore();
+  expect(arrived).toBeTruthy();
+  await expect(
+    db.vault.decryptContent(await version(arrived), "new")
+  ).resolves.toMatchObject({ data: p("arrived") });
+});
+
+test("a locked note that is in no vault, and versions of one unlocked for good, get the new password too", async () => {
+  const { db, ids } = await vaultOf("stray", "unlocked");
+  const vault = (await db.vaults.default())!;
+  await db.relations.unlink(vault, { id: ids[0], type: "note" });
+  await db.vault.remove(ids[1], "old");
+  await db.vault.changePassword("old", "new");
+  expect(await open(db, ids[0], "new")).toBe(p("stray"));
+  expect(await db.relations.from(vault, "note").has(ids[0])).toBe(true);
+  expect((await db.content.findByNoteId(ids[1]))?.locked).toBeFalsy();
+  const locked = (await db.noteHistory.get(ids[1]).items()).filter(
+    (version) => version.locked
+  );
+  expect(locked.length).toBeGreaterThan(0);
+  for (const { id } of locked)
+    await expect(
+      db.vault.decryptContent((await db.noteHistory.content(id)) as any, "new")
+    ).resolves.toMatchObject({ data: expect.stringContaining("unlocked") });
+});

@@ -104,6 +104,8 @@ type Options = {
   maxNoteVersions: () => Promise<number | undefined>;
   /** DA fork: "Fuller version history" (da/received-history) */
   daFullerHistory?: () => boolean;
+  /** DA fork: "Sync version history between your computers" (da/history-sync) */
+  daSyncHistory?: () => boolean;
   batchSize: number;
 };
 

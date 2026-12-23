@@ -17,7 +17,7 @@ You should have received a copy of the GNU General Public License
 along with this program.  If not, see <http://www.gnu.org/licenses/>.
 */
 
-import { isReceivedSession } from "./received-history.js";
+import { isReceivedSession } from "./received-versions.js";
 
 export const FROM = "_from-";
 

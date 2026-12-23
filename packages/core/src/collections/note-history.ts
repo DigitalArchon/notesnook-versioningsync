@@ -24,7 +24,6 @@ import {
   ContentItem,
   HistorySession,
   isDeleted,
-  Note,
   NoteContent
 } from "../types.js";
 import { makeSessionContentId } from "../utils/id.js";
@@ -33,6 +32,15 @@ import { sql } from "@streetwriters/kysely";
 import { ICollection } from "./collection.js";
 import { SessionContent } from "./session-content.js";
 import { publishHistoryDeleted } from "../da/history-events.js";
+import {
+  SET_ASIDE_LIKE,
+  allSetAside,
+  deleteReceived,
+  isReceivedSession,
+  tidySetAside
+} from "../da/received-versions.js";
+import { recordSave, tidySaves } from "../da/version-saves.js";
+import { VAULT_ERRORS } from "../api/vault.js";
 
 const CLEANUP_INTERVAL = 60 * 60 * 1000;
 
@@ -81,6 +89,18 @@ export class NoteHistory implements ICollection {
   get(noteId: string) {
     return new FilteredSelector<HistorySession>(
       "notehistory",
+      this.db
+        .sql()
+        .selectFrom("notehistory")
+        .where("noteId", "==", noteId)
+        .where("id", "not like", SET_ASIDE_LIKE)
+    );
+  }
+
+  /** DA fork: also those that are set aside (da/received-versions) */
+  all(noteId: string) {
+    return new FilteredSelector<HistorySession>(
+      "notehistory",
       this.db.sql().selectFrom("notehistory").where("noteId", "==", noteId)
     );
   }
@@ -91,9 +111,11 @@ export class NoteHistory implements ICollection {
       noteId: string;
       locked?: boolean;
       title?: string;
+      dateEdited?: number;
     }
   ) {
-    const { noteId, locked } = content;
+    const { noteId } = content;
+    let { locked } = content;
     sessionId = `${noteId}_${sessionId}`;
 
     if (await this.collection.exists(sessionId)) {
@@ -101,6 +123,9 @@ export class NoteHistory implements ICollection {
         locked
       });
     } else {
+      // DA fork: a version for a new title only gets the text the note has
+      if (locked === undefined && !content.data)
+        locked = !!(await this.db.content.findByNoteId(noteId))?.locked;
       await this.collection.upsert({
         type: "session",
         id: sessionId,
@@ -114,6 +139,7 @@ export class NoteHistory implements ICollection {
     }
 
     await this.sessionContent.add(sessionId, content, locked);
+    await recordSave(this.db, sessionId, content.dateEdited);
 
     return sessionId;
   }
@@ -137,6 +163,11 @@ export class NoteHistory implements ICollection {
   }
 
   async cleanup() {
+    await this.db.transaction(async (tx) => {
+      await tidySetAside(tx);
+      await tidySaves(tx);
+    });
+
     const limit = await this.db.options.maxNoteVersions();
     if (!limit) return;
 
@@ -146,7 +177,7 @@ export class NoteHistory implements ICollection {
           SELECT id, sessionContentId, row_number() OVER (
             PARTITION BY noteId ORDER BY dateModified DESC
           ) AS position
-          FROM notehistory
+          FROM notehistory WHERE id NOT LIKE ${SET_ASIDE_LIKE}
         ) WHERE position > ${limit}
       )`;
 
@@ -208,17 +239,26 @@ export class NoteHistory implements ICollection {
     await this.db.transaction(async (tx) => {
       await tx.noteHistory.collection.delete([session.id]);
       await tx.noteHistory.sessionContent.remove(session.sessionContentId);
+      if (isReceivedSession(session.id))
+        for (const { id } of await allSetAside(tx, session.id))
+          await deleteReceived(tx, id);
     });
   }
 
   /**
    * DA fork: `shown` is the version as the user saw it. History sync may have
    * written a later state of it since, or removed it: what was seen is restored.
+   * `decrypted` is its text, if the user has unlocked it to look at it.
+   *
+   * This changes a note's text, never whether it is locked: into one that is
+   * locked by now, wherever that was done, any version goes encrypted, and with
+   * the password the vault has now.
    */
   async restore(
     sessionId: string,
     shown?: Pick<ContentItem, "noteId" | "type" | "data" | "dateModified"> & {
       title?: string;
+      decrypted?: NoteContent<false>;
     }
   ) {
     const stored = await this.collection.get(sessionId);
@@ -234,56 +274,36 @@ export class NoteHistory implements ICollection {
       : shown;
     const note = await this.db.notes.note(session.noteId);
     if (!note || !content) return;
-    if (
-      !isSame &&
-      !isCipher(content.data) &&
-      (await this.db.content.findByNoteId(note.id))?.locked
-    )
+
+    const { noteId: id } = session;
+    const newSession = `${Date.now()}`;
+    const title = content.title || undefined;
+    const text = isCipher(content.data)
+      ? shown?.decrypted || (await this.decrypt(content))
+      : content.data && content.type
+      ? { data: content.data, type: content.type }
+      : { data: "<p></p>", type: "tiptap" as const };
+
+    const isRestored = await this.db.transaction(async (tx) => {
+      if ((await tx.content.findByNoteId(id))?.locked) return false;
+      await tx.notes.add({ id, sessionId: newSession, title, content: text });
+      return true;
+    });
+    if (isRestored) return;
+
+    if (!this.db.vault.unlocked) throw new Error(VAULT_ERRORS.vaultLocked);
+    await this.db.vault.save({ id, sessionId: newSession, content: text });
+    if (title) await this.db.notes.add({ id, sessionId: newSession, title });
+  }
+
+  private async decrypt(content: Partial<NoteContent<boolean>>) {
+    try {
+      return await this.db.vault.decryptContent(content as NoteContent<true>);
+    } catch (e) {
+      if (Object.values(VAULT_ERRORS).includes((e as Error).message)) throw e;
       throw new Error(
-        "The note has been locked since this version was opened."
+        "This version doesn't open with the vault's password. If you just changed that, close the version and open it again. If it is from before an earlier change, unlock it here with the password of that time first."
       );
-
-    if (isCipher(content.data)) {
-      const sessionId = `${Date.now()}`;
-      await this.db.content.add({
-        id: note.contentId,
-        noteId: session.noteId,
-        sessionId: sessionId,
-        data: content.data,
-        type: content.type
-      });
-
-      if (content.title) {
-        await this.db.notes.add({
-          id: session.noteId,
-          sessionId: sessionId,
-          title: content.title
-        });
-      }
-    } else {
-      const note: Partial<
-        Note & {
-          content: NoteContent<false>;
-          sessionId: string;
-        }
-      > = {
-        id: session.noteId,
-        sessionId: `${Date.now()}`
-      };
-
-      note.content =
-        content.data && content.type && !isCipher(content.data)
-          ? {
-              data: content.data,
-              type: content.type
-            }
-          : { data: "<p></p>", type: "tiptap" };
-
-      if (content.title) {
-        note.title = content.title;
-      }
-
-      await this.db.notes.add(note);
     }
   }
 

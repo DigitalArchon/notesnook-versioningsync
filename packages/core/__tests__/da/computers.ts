@@ -17,7 +17,7 @@ You should have received a copy of the GNU General Public License
 along with this program.  If not, see <http://www.gnu.org/licenses/>.
 */
 
-import { vi } from "vitest";
+import { afterEach, beforeEach, vi } from "vitest";
 import { createTestDatabase, delay } from "../utils/index.js";
 import { HistorySync, HistoryTransport } from "../../src/da/history-sync.js";
 import {
@@ -75,6 +75,7 @@ export async function computer(
   } = {}
 ) {
   const db = createTestDatabase() as unknown as Database;
+  db.options.daSyncHistory = () => true;
   await db.init();
   vi.spyOn(db.user, "getUser").mockResolvedValue((options.user || USER) as any);
   const keys = vi
@@ -117,6 +118,14 @@ export async function texts({ db }: Computer, noteId: string) {
 }
 /** What ordinary sync brings: the changed items, through the real merge. */
 export async function receive(
+  c: Computer,
+  type: "note" | "content",
+  ...items: any[]
+) {
+  await receiveChunk(c, type, ...items);
+  await (c.db.syncer.sync as any).receivedHistory.finish();
+}
+async function receiveChunk(
   { db }: Computer,
   type: "note" | "content",
   ...items: any[]
@@ -137,7 +146,6 @@ export async function receive(
     { type: "full" }
   );
   decrypt.mockRestore();
-  await (db.syncer.sync as any).receivedHistory.finish();
 }
 /** A note as another computer gets it: deleted, if it is local-only here. */
 export async function sendNote(from: Computer, to: Computer, id: string) {
@@ -168,3 +176,101 @@ export const runAll = async (...computers: Computer[]) => {
 };
 export const NOTE = "6b2aaa23f61b0dca8d9d3ed3";
 export const OTHER = "6b2aaa23f61b0dca8d9d3ed4";
+
+export const SECOND = 1000;
+export const MINUTE = 60 * SECOND;
+export const pass = (time: number) => vi.setSystemTime(Date.now() + time);
+/** The clock only moves when told to. */
+export function useClock() {
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    // the start of five minutes for which there is one received version
+    vi.setSystemTime(Math.ceil(Date.now() / (5 * MINUTE)) * 5 * MINUTE);
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+}
+
+export async function computers(count: number, fuller = true) {
+  const folder = new Folder();
+  const ids = ["computera", "computerb", "computerc"].slice(0, count);
+  const all = await Promise.all(ids.map((id) => computer(folder, id)));
+  for (const { db } of all) db.options.daFullerHistory = () => fuller;
+  return { folder, all };
+}
+
+/** Types on a computer, as one version of its editor. */
+export async function type(
+  c: Computer,
+  session: string,
+  text: string,
+  time = SECOND
+) {
+  await write(c, NOTE, session, text);
+  pass(time);
+}
+
+/** The note as Notesnook's server gets it, and passes it on. */
+export async function send({ db }: Computer) {
+  const note = (await db.notes.collection.records([NOTE]))[NOTE] as any;
+  const stored = await db.content.collection.records([note.contentId]);
+  for (const table of ["content", "notes"] as const)
+    await db.sql().updateTable(table).set({ synced: true }).execute();
+  return JSON.parse(JSON.stringify({ note, content: stored[note.contentId] }));
+}
+export async function arrive(to: Computer, { note, content }: any) {
+  await receiveChunk(to, "content", { ...content, synced: undefined });
+  await receive(to, "note", { ...note, synced: undefined });
+}
+/** What a phone makes of the note now: with another text, or a new title. */
+export function onPhone(
+  { note, content }: any,
+  change: string | { text?: string; title?: string; data?: unknown }
+) {
+  const date = { dateEdited: Date.now(), dateModified: Date.now() };
+  const {
+    text,
+    title,
+    data = text && p(text)
+  } = typeof change === "string" ? ({ text: change } as any) : change;
+  return {
+    note: { ...note, ...date, ...(title ? { title } : {}) },
+    content: { ...content, ...(data ? { ...date, data } : {}) }
+  };
+}
+export const ids = async ({ db }: Computer) =>
+  (
+    await db.noteHistory.get(NOTE).items(undefined, {
+      sortBy: "dateModified",
+      sortDirection: "asc"
+    })
+  ).map((v) => v.id);
+export const received = async (c: Computer) =>
+  (await ids(c)).filter((id) => id.includes("_received-"));
+/** A version, as it is when opened to look at. */
+export async function look({ db }: Computer, id: string) {
+  const session = (await db.noteHistory.session(id))!;
+  const { data, type, title } = (await db.noteHistory.content(id))!;
+  const { noteId, dateModified } = session;
+  return { data, type, title, noteId, dateModified } as Required<
+    NonNullable<Parameters<typeof db.noteHistory.restore>[1]>
+  >;
+}
+/** Its text, title and vault password, if it needs one. */
+export async function open(
+  { db }: Computer,
+  data: any,
+  ...passwords: string[]
+) {
+  const strip = (html: unknown) => String(html).replace(/<[^>]*>/g, "");
+  if (!data?.cipher) return strip(data);
+  for (const password of passwords)
+    try {
+      const text = await db.storage().decrypt({ password }, data);
+      return `${password}: ${strip(JSON.parse(text))}`;
+    } catch {
+      // not this one
+    }
+  return "doesn't open";
+}

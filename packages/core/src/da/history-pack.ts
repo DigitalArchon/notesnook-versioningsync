@@ -49,6 +49,8 @@ export type PackedVersion = {
   title: string;
   type: string;
   data: unknown;
+  /** When its editor saved it, to the millisecond: see version-saves. */
+  saves?: number[];
 };
 
 /** All versions of a note up to a moment, or a single version, are deleted. */

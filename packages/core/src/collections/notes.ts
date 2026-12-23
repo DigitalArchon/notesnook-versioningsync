@@ -223,7 +223,9 @@ export class Notes implements ICollection {
       if (item.sessionId && typeof item.title === "string") {
         await tx.noteHistory.add(item.sessionId, {
           title: item.title,
-          noteId: id
+          noteId: id,
+          // DA fork: only the time of this very save, not one passed on
+          dateEdited: item.dateEdited ? undefined : dateEdited
         });
       }
     });

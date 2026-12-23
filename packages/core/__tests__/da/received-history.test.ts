@@ -19,8 +19,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 import { expect, test, vi } from "vitest";
 import { databaseTest } from "../utils/index.js";
-import { isOnlyAddedTo } from "../../src/da/covered-versions.js";
-import { isReceivedSession } from "../../src/da/received-history.js";
+import { isOnlyAddedTo } from "../../src/da/version-text.js";
+import { isReceivedSession } from "../../src/da/received-versions.js";
 import { CURRENT_DATABASE_VERSION } from "../../src/common.js";
 import { KEY_VERSION } from "../../src/api/sync/types.js";
 import { isCipher } from "../../src/utils/crypto.js";

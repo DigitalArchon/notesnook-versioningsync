@@ -18,7 +18,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 */
 
 import { Mutex } from "async-mutex";
+import type { ExpressionBuilder } from "@streetwriters/kysely";
 import type Database from "../api/index.js";
+import type { DatabaseSchema } from "../database/index.js";
 import { logger } from "../logger.js";
 import { ContentType, HistorySession, SessionContentItem } from "../types.js";
 import { isCipher } from "../utils/crypto.js";
@@ -41,7 +43,17 @@ import {
   openPack,
   sealPack
 } from "./history-pack.js";
-import { isReceivedSession } from "./received-history.js";
+import {
+  Revisions,
+  findReceived,
+  isReceivedSession,
+  isSetAside,
+  placeReceived,
+  readReceived,
+  setAsideFor,
+  writeReceived
+} from "./received-versions.js";
+import { areSaves, savesOf, writeSaves } from "./version-saves.js";
 
 const MAX_PACK_VERSIONS = 200;
 const MAX_PACK_BYTES = 2 * 1024 * 1024;
@@ -72,7 +84,7 @@ export type SharedRecords = {
 export type HistorySyncResult = {
   /** Versions that came from other computers in this run. */
   received: number;
-  /** Versions removed by peer deletions or a withdrawal. */
+  /** Versions removed by peer deletions, a withdrawal, or as they came twice. */
   removed: number;
   /** Versions written for the others in this run. */
   sent: number;
@@ -184,7 +196,7 @@ export class HistorySync {
         await this.check();
         const pulled = await this.pull(state, account, keys);
         await this.check();
-        const removed = await this.applyMarkers(state);
+        const removed = pulled.removed + (await this.applyMarkers(state));
         await this.check();
         if (pulled.received) await this.db.noteHistory.cleanup();
         const sent = await this.push(state, account, key);
@@ -242,7 +254,7 @@ export class HistorySync {
   }
 
   private async pull(state: State, account: string, keys: PackKey[]) {
-    const result = { received: 0, waiting: 0, unreadable: 0 };
+    const result = { received: 0, removed: 0, waiting: 0, unreadable: 0 };
     const listed = await this.transport.list(account);
     await this.check();
     const present = new Set(listed.map((p) => `${p.device}/${p.name}`));
@@ -277,7 +289,7 @@ export class HistorySync {
     });
     const own = new Set(state.packs.map((pack) => pack.name));
     // what was typed here since the last run can cover received versions
-    await this.dropCovered(state);
+    result.removed += await this.dropCovered(state);
 
     for (const { device, name } of listed) {
       const path = `${device}/${name}`;
@@ -309,8 +321,13 @@ export class HistorySync {
           versions.filter((v) => isReceivedSession(v.id) === isReceived)
         );
         result.received += await this.takeIn(made, state, isOwn, left);
-        if (made.length) await this.dropCovered(state, made);
-        result.received += await this.takeIn(received, state, isOwn, left);
+        if (made.length) result.removed += await this.dropCovered(state, made);
+        result.received += await this.takeInReceived(
+          received,
+          state,
+          device,
+          left
+        );
         if (isOwn)
           // written by this computer before it signed out, or just before it
           // stopped: it goes on from there
@@ -352,6 +369,7 @@ export class HistorySync {
     return result;
   }
 
+  /** Returns how many went. */
   private async dropCovered(state: State, by?: PackedVersion[]) {
     const dropped = await dropCovered(
       this.db,
@@ -365,21 +383,21 @@ export class HistorySync {
     // was left alone for the one now gone
     for (const [path, versions] of Object.entries(state.held || {}))
       if (dropped.some((id) => id in versions)) delete state.read[path];
+    return dropped.length;
   }
 
+  /** Versions made on a computer: an ID stands for one, the latest state holds. */
   private async takeIn(
     versions: PackedVersion[],
     state: State,
     isOwn: boolean,
     left: { skipped: Set<string>; unread: Set<string> }
   ) {
-    const isDeleted = deletions(state.markers);
     let taken = 0;
     for (const batch of chunks(versions, 100)) {
       await this.check();
       taken += await this.db.transaction(async (tx) => {
-        const revisions = (await tx.kv().read("daHistoryRevisions")) || {};
-        let revised = false;
+        const revisions = await Revisions.load(tx);
         const ids = batch.map((v) => this.rowId(v.id));
         // the same version may be here as if made here: in a home folder copied
         // from its computer, or a backup of it restored
@@ -387,55 +405,26 @@ export class HistorySync {
           ...ids,
           ...ids.map(withoutDevice)
         ]);
-        const noteIds = batch.map((v) => v.noteId);
-        const locked = await lockedNotes(tx, noteIds);
-        const excluded = await excludedNotes(tx, noteIds);
+        const isWanted = await this.wanted(tx, batch, state, isOwn, left);
         const sessions: HistorySession[] = [];
         const contents: SessionContentItem[] = [];
         for (const version of batch) {
           const id = this.rowId(version.id);
-          if (excluded.has(version.noteId)) {
-            left.skipped.add(version.noteId);
-            continue;
-          }
+          if (!isWanted(version)) continue;
           const revision = version.revision || 0;
-          if (isOwn) {
-            state.published[id] = version.dateModified;
-            (state.publishedRevisions ??= {})[id] = revision;
-          }
-          if (isDeleted(version.id, version.noteId, version.dateModified))
-            continue;
-          // a note locked here keeps no readable version, wherever it was made
-          if (locked.has(version.noteId) && !version.locked) {
-            left.unread.add(version.noteId);
-            continue;
-          }
           const existing = here[id];
           if (
             existing &&
             (existing.dateModified > version.dateModified ||
               (existing.dateModified === version.dateModified &&
-                (revisions[id]?.revision || 0) >= revision))
+                revisions.of(id) >= revision))
           )
             continue;
           const twin = here[withoutDevice(id)];
           if (!existing && twin && twin.dateModified === version.dateModified)
             continue;
-          if (
-            isReceivedSession(id) &&
-            (await isCovered(
-              tx,
-              version.noteId,
-              version.data as SessionContentItem["data"],
-              version.dateModified
-            ))
-          )
-            continue;
-          if (revision || revisions[id]) {
-            if (revision) revisions[id] = { revision, local: isOwn };
-            else delete revisions[id];
-            revised = true;
-          }
+          revisions.set(id, revision ? { revision, local: isOwn } : undefined);
+          if (areSaves(version.saves)) await writeSaves(tx, id, version.saves);
           const common = {
             dateCreated: version.dateCreated,
             dateModified: version.dateModified,
@@ -459,15 +448,121 @@ export class HistorySync {
             compressed: false
           });
         }
-        if (this.stopped) throw this.cancelled;
         await tx.noteHistory.sessionContent.collection.put(contents);
         await tx.noteHistory.collection.put(sessions);
-        if (revised) await tx.kv().write("daHistoryRevisions", revisions);
+        await revisions.save(tx);
         if (this.stopped) throw this.cancelled;
         return sessions.length;
       });
     }
     return taken;
+  }
+
+  /** Received versions: an ID stands for five minutes, with one edit or more. */
+  private async takeInReceived(
+    versions: PackedVersion[],
+    state: State,
+    device: string,
+    left: { skipped: Set<string>; unread: Set<string> }
+  ) {
+    const isOwn = device === this.device.id;
+    // Two computers can have given one edit another title, if one of them didn't
+    // hear of a title in between: of those that publish it, the first by ID holds.
+    const publishers = (id: string) => [
+      ...(id in state.published ? [this.device.id] : []),
+      ...Object.entries(state.held || {})
+        .filter(([, pack]) => id in pack)
+        .map(([path]) => path.split("/")[0])
+    ];
+    let taken = 0;
+    for (const batch of chunks(versions, 100)) {
+      await this.check();
+      taken += await this.db.transaction(async (tx) => {
+        const revisions = await Revisions.load(tx);
+        const isWanted = await this.wanted(tx, batch, state, isOwn, left);
+        let count = 0;
+        for (const packed of batch) {
+          if (!isWanted(packed)) continue;
+          const { id, noteId, dateModified: date, title, locked } = packed;
+          const version = {
+            noteId,
+            date,
+            title,
+            locked,
+            data: packed.data as SessionContentItem["data"],
+            type: packed.type as ContentType
+          };
+          const revision = packed.revision || 0;
+          const existing = await findReceived(tx, id, date);
+          if (existing) {
+            const difference = revision - revisions.of(existing);
+            if (difference < 0) continue;
+            if (!difference) {
+              const here = await readReceived(tx, existing);
+              if (
+                here &&
+                here.title !== title &&
+                !isOwn &&
+                publishers(id).every((other) => other > device)
+              )
+                await writeReceived(tx, existing, { ...here, title });
+              continue;
+            }
+            await writeReceived(tx, existing, version);
+          } else if (await isCovered(tx, version)) continue;
+          const placed =
+            existing || (await placeReceived(tx, revisions, id, version));
+          if (!placed) continue;
+          revisions.set(
+            placed,
+            revision ? { revision, local: isOwn } : undefined
+          );
+          if (placed === id) count++;
+        }
+        await revisions.save(tx);
+        if (this.stopped) throw this.cancelled;
+        return count;
+      });
+    }
+    return taken;
+  }
+
+  /** Tells whether a version may be here, and notes which ones aren't for now. */
+  private async wanted(
+    tx: Database,
+    versions: PackedVersion[],
+    state: State,
+    isOwn: boolean,
+    left: { skipped: Set<string>; unread: Set<string> }
+  ) {
+    const isDeleted = deletions(state.markers);
+    const noteIds = versions.map((version) => version.noteId);
+    const locked = await lockedNotes(tx, noteIds);
+    const excluded = await excludedNotes(tx, noteIds);
+    return ({
+      id,
+      noteId,
+      dateModified,
+      revision,
+      ...version
+    }: PackedVersion) => {
+      if (excluded.has(noteId)) {
+        left.skipped.add(noteId);
+        return false;
+      }
+      if (isOwn) {
+        const row = this.rowId(id);
+        state.published[row] = dateModified;
+        (state.publishedRevisions ??= {})[row] = revision || 0;
+      }
+      if (isDeleted(id, noteId, dateModified)) return false;
+      // a note locked here keeps no readable version, wherever it was made
+      if (locked.has(noteId) && !version.locked) {
+        left.unread.add(noteId);
+        return false;
+      }
+      return true;
+    };
   }
 
   /** Deletes here what a marker, from any computer, says is deleted. */
@@ -493,7 +588,7 @@ export class HistorySync {
                 "withdraw" in m
                   ? eb("noteId", "==", m.withdraw)
                   : m.version
-                  ? eb("id", "==", this.rowId(m.version))
+                  ? isVersion(eb, this.rowId(m.version))
                   : eb.and([
                       eb("noteId", "==", m.noteId || ""),
                       eb("dateModified", "<=", m.at)
@@ -542,8 +637,10 @@ export class HistorySync {
   private async push(state: State, account: string, key: PackKey) {
     const rows = await this.db
       .sql()
-      .selectFrom("notehistory")
-      .select(["id", "noteId", "dateModified", "locked"])
+      .selectFrom("notehistory as v")
+      .leftJoin("sessioncontent as c", "c.id", "v.sessionContentId")
+      // the text tells: a version for a new title only used to be marked wrong
+      .select(["v.id", "v.noteId", "v.dateModified", "c.locked"])
       .execute();
     const revisions = await this.revisions(rows.map((row) => row.id));
     // the vault's promise holds in the packs too, whoever locked the note
@@ -577,11 +674,13 @@ export class HistorySync {
       .sort();
     // with another date it is another text: one that is no version here, or it
     // would have replaced this one
-    const elsewhere = Object.values(state.held || {});
+    const elsewhere = Object.entries(state.held || {});
     const isElsewhere = (id: string, dateModified: number) =>
-      !(id in state.published) &&
-      elsewhere.some((pack) => {
+      elsewhere.some(([path, pack]) => {
         if (!(id in pack)) return false;
+        // of two that have both published it, the first by ID goes on
+        if (id in state.published && path.split("/")[0] > this.device.id)
+          return false;
         const held = pack[id];
         const [date, revision] =
           typeof held === "number" ? [dateModified, held] : held;
@@ -593,12 +692,22 @@ export class HistorySync {
       rows
         .filter(
           (row) =>
+            !isSetAside(row.id) &&
             !excluded.has(row.noteId as string) &&
             (!deviceOfSession(row.id) || revisions[row.id]?.local) &&
             (row.locked || !locked.has(row.noteId as string)) &&
             !isElsewhere(row.id, row.dateModified as number)
         )
         .map((row) => [row.id, row.dateModified as number])
+    );
+    const publishedTwice = new Set(
+      rows
+        .filter(
+          (row) =>
+            row.id in state.published &&
+            isElsewhere(row.id, row.dateModified as number)
+        )
+        .map((row) => row.id)
     );
     const publishedRevisions = (state.publishedRevisions ??= {});
     const fresh = [...current].filter(
@@ -624,6 +733,7 @@ export class HistorySync {
             excluded.has(noteOf(id)) ||
             isGone(id) ||
             freshIds.has(id) ||
+            publishedTwice.has(id) ||
             (locked.has(noteOf(id)) && !current.has(id))
         ) ||
         live < pack.ids.length / 2 ||
@@ -694,7 +804,7 @@ export class HistorySync {
     for (const batch of chunks([...ids], 100))
       for (const version of await this.readVersions(batch, revisions)) {
         versions.push(version);
-        size += JSON.stringify(version.data).length;
+        size += JSON.stringify([version.data, version.saves]).length;
         if (versions.length >= MAX_PACK_VERSIONS || size >= MAX_PACK_BYTES) {
           await write(versions, []);
           versions = [];
@@ -769,6 +879,7 @@ export class HistorySync {
       await this.db.noteHistory.sessionContent.collection.records(
         ids.map(makeSessionContentId)
       );
+    const saves = await savesOf(this.db, ids);
     const versions: PackedVersion[] = [];
     for (const id of ids) {
       const session = sessions[id] as HistorySession | undefined;
@@ -785,7 +896,8 @@ export class HistorySync {
         locked: !!content.locked || isCipher(content.data),
         title: content.title || "",
         type: content.contentType,
-        data: content.data
+        data: content.data,
+        saves: saves[id]
       });
     }
     return versions;
@@ -824,6 +936,20 @@ async function lockedNotes(db: Database, ids: string[]) {
   }
   return locked;
 }
+
+/** A version, and for a received one what is set aside for it. */
+const isVersion = (
+  eb: ExpressionBuilder<DatabaseSchema, "notehistory">,
+  id: string
+) => {
+  const [after, before] = setAsideFor(id);
+  return isReceivedSession(id)
+    ? eb.or([
+        eb("id", "==", id),
+        eb.and([eb("id", ">", after), eb("id", "<", before)])
+      ])
+    : eb("id", "==", id);
+};
 
 const withoutDevice = (id: string) => id.replace(/_from-[a-z0-9]+-/, "_");
 
@@ -872,7 +998,7 @@ function isValid(version: PackedVersion, device: string) {
         isCipher(version.data as any))) &&
     (from
       ? from === device || !!version.revision
-      : isReceivedSession(version.id)) &&
+      : isReceivedSession(version.id) && !isSetAside(version.id)) &&
     typeof version.dateModified === "number" &&
     typeof version.dateCreated === "number" &&
     (typeof version.data === "string" || isCipher(version.data as any))

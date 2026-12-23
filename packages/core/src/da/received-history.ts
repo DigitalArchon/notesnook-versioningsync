@@ -21,32 +21,24 @@ import type Database from "../api/index.js";
 import { logger } from "../logger.js";
 import {
   ContentItem,
-  HistorySession,
   Item,
   MaybeDeletedItem,
   Note,
-  SessionContentItem,
   isDeleted
 } from "../types.js";
 import { isCipher } from "../utils/crypto.js";
 import { makeSessionContentId } from "../utils/id.js";
-import { isCovered, parse, withoutBlockIds } from "./covered-versions.js";
+import { isCovered } from "./covered-versions.js";
+import {
+  Revisions,
+  findReceived,
+  placeReceived,
+  receivedId
+} from "./received-versions.js";
+import { parse, sameData } from "./version-text.js";
 
-const RECEIVED = "_received-";
-/** As long as Notesnook's own editor goes on writing to one version. */
-const PERIOD = 5 * 60 * 1000;
-
-/** Whether a version came from another device, not from this one's editor. */
-export function isReceivedSession(sessionId: string) {
-  return sessionId.includes(RECEIVED);
-}
-
-/** A version of a locked note, encrypted with the vault's new password. */
-export type Reencrypted = {
-  session: HistorySession;
-  original: string;
-  data: SessionContentItem["data"];
-};
+/** An edit and a new title saved together have times a little apart. */
+const TOGETHER = 100;
 
 type Received = {
   remote: ContentItem;
@@ -60,8 +52,7 @@ type Received = {
  * also keeps the ones sync brings, so edits made on a phone have a history
  * here. A phone sends the note at every pause in typing, so there is one
  * version for each five minutes of it, as in Notesnook's own editor: more would
- * soon push all older ones over the plan's limit. The ID comes from the time of
- * the edit, so computers that received it make the same version.
+ * soon push all older ones over the plan's limit (see received-versions).
  *
  * It also makes history follow a note that is locked or permanently deleted on
  * another device (upstream clears history only on the device that did it), and
@@ -74,11 +65,11 @@ type Received = {
 export class ReceivedHistory {
   private readonly logger = logger.scope("ReceivedHistory");
   private received: Received[] = [];
-  /** The incoming versions kept in this fetch: note ID to session ID. */
-  private kept = new Map<string, string>();
+  /** The incoming edits kept in this fetch: note ID to the time of the edit. */
+  private kept = new Map<string, number>();
   private titles = new Map<
     string,
-    { previous: string; title: string; dateModified: number }
+    { previous: string; title: string; date: number }
   >();
   private locked = new Set<string>();
   private toClear = new Set<string>();
@@ -136,13 +127,15 @@ export class ReceivedHistory {
       return;
     }
     if (!local || isDeleted(local)) return;
-    const { title, dateModified } = remote as Note;
-    if (title && title !== (local as Note).title && !(local as Note).localOnly)
-      this.titles.set(remote.id, {
-        previous: this.titles.get(remote.id)?.previous ?? (local as Note).title,
-        title,
-        dateModified
-      });
+    const { title, dateEdited, dateModified } = remote as Note;
+    const before = local as Note;
+    if (!title || title === before.title || before.localOnly) return;
+    this.titles.set(remote.id, {
+      previous: this.titles.get(remote.id)?.previous ?? before.title,
+      title,
+      // the time of the edit: a pin, say, changes only the other one
+      date: dateEdited > before.dateEdited ? dateEdited : dateModified
+    });
   }
 
   /** Keeps the versions of the last chunk. Called once it has been written. */
@@ -169,11 +162,11 @@ export class ReceivedHistory {
     // what is replaced may itself have been received, and not be in history
     if (!(await isInHistory(this.db, noteId, local.data)))
       await this.add(noteId, local, this.titles.get(noteId)?.previous ?? title);
-    const id = await this.add(noteId, remote, title);
-    if (id) this.kept.set(noteId, id);
+    if (await this.add(noteId, remote, title))
+      this.kept.set(noteId, editedAt(remote));
   }
 
-  /** Returns the version's ID, unless there is a newer or a better one. */
+  /** Tells whether this made a version: there can be no need for one. */
   private async add(
     noteId: string,
     content: Pick<
@@ -182,48 +175,36 @@ export class ReceivedHistory {
     >,
     title: string
   ) {
-    const date = content.dateEdited || content.dateModified;
-    const id = `${noteId}${RECEIVED}${Math.floor(date / PERIOD) * PERIOD}`;
-    const session: HistorySession = {
-      type: "session",
-      id,
-      sessionContentId: makeSessionContentId(id),
+    const date = editedAt(content);
+    const id = receivedId(noteId, date);
+    const { data, type } = content;
+    const version = {
       noteId,
-      dateCreated: date,
-      dateModified: date,
-      localOnly: true,
+      date,
+      data,
+      type,
+      title,
       locked: !!content.locked
     };
-    const sessionContent: SessionContentItem = {
-      type: "sessioncontent",
-      id: session.sessionContentId,
-      data: content.data,
-      contentType: content.type,
-      title,
-      compressed: false,
-      localOnly: true,
-      locked: !!content.locked,
-      dateCreated: date,
-      dateModified: date
-    };
     return await this.db.transaction(async (tx) => {
-      const existing = await tx.noteHistory.collection.get(id);
-      if (existing && existing.dateModified >= date)
-        return existing.dateModified === date ? id : undefined;
-      if (await isCovered(tx, noteId, content.data, date)) return;
-      if (existing) {
-        // a revision belongs to the text that was encrypted again
-        const revisions = (await tx.kv().read("daHistoryRevisions")) || {};
-        if (revisions[id]) {
-          delete revisions[id];
-          await tx.kv().write("daHistoryRevisions", revisions);
-        }
-      }
-      // put() keeps the dates as they are, unlike upsert()
-      await tx.noteHistory.sessionContent.collection.put([sessionContent]);
-      await tx.noteHistory.collection.put([session]);
-      return id;
+      if (await findReceived(tx, id, date)) return false;
+      if (await isCovered(tx, version)) return false;
+      const revisions = await Revisions.load(tx);
+      const placed = await placeReceived(tx, revisions, id, version);
+      await revisions.save(tx);
+      return !!placed;
     });
+  }
+
+  private async setTitle(noteId: string, date: number, title: string) {
+    const id = await findReceived(this.db, receivedId(noteId, date), date);
+    if (id)
+      await this.db.noteHistory.sessionContent.collection.update(
+        [makeSessionContentId(id)],
+        { title },
+        // or its date is lost
+        { modify: false, sendEvent: false }
+      );
   }
 
   /**
@@ -245,7 +226,7 @@ export class ReceivedHistory {
         await this.db.transaction(async (tx) => {
           const note = await tx.notes.collection.get(id);
           if (note?.localOnly || (toClear.has(id) && note)) return;
-          const rows = await tx.noteHistory.get(id).items();
+          const rows = await tx.noteHistory.all(id).items();
           for (const row of rows) {
             if (!toClear.has(id)) {
               const content = await tx.noteHistory.sessionContent.get(
@@ -258,84 +239,26 @@ export class ReceivedHistory {
           }
         });
       }
-      for (const [noteId, { title, dateModified }] of titles) {
+      for (const [noteId, { previous, title, date }] of titles) {
         if (toClear.has(noteId) || locked.has(noteId)) continue;
-        const sessionId = kept.get(noteId);
-        if (sessionId)
-          await this.db.noteHistory.sessionContent.collection.update(
-            [makeSessionContentId(sessionId)],
-            { title },
-            { modify: false, sendEvent: false }
-          );
-        else {
-          const content = await this.db.content.findByNoteId(noteId);
-          if (content)
-            await this.add(
-              noteId,
-              { ...content, dateEdited: dateModified, dateModified },
-              title
-            );
+        const edited = kept.get(noteId);
+        if (edited !== undefined && edited + TOGETHER >= date) {
+          await this.setTitle(noteId, edited, title);
+          continue;
         }
+        // the note was given its title after its text: another version
+        if (edited !== undefined) await this.setTitle(noteId, edited, previous);
+        const content = await this.db.content.findByNoteId(noteId);
+        if (content)
+          await this.add(
+            noteId,
+            { ...content, dateEdited: date, dateModified: date },
+            title
+          );
       }
     } catch (e) {
       this.logger.error(e, "Couldn't finish the received history");
     }
-  }
-
-  /**
-   * After a change of vault password: a note's stored versions are encrypted
-   * with the old one, which the history view would no longer open, and
-   * restoring one would put old-password text into the note.
-   */
-  async reencrypt(
-    noteId: string,
-    oldPassword: string,
-    newPassword: string
-  ): Promise<Reencrypted[]> {
-    if (!this.enabled) return [];
-    const storage = this.db.storage();
-    const versions: Reencrypted[] = [];
-    for (const session of await this.db.noteHistory.get(noteId).items()) {
-      const content = await this.db.noteHistory.sessionContent.get(
-        session.sessionContentId
-      );
-      if (!content || !isCipher(content.data)) continue;
-      let text;
-      try {
-        text = await storage.decrypt({ password: oldPassword }, content.data);
-      } catch {
-        // Already using the new password, or from an older vault.
-        continue;
-      }
-      versions.push({
-        session,
-        original: content.data.cipher,
-        data: await storage.encrypt({ password: newPassword }, text)
-      });
-    }
-    return versions;
-  }
-
-  /** Stores them, in the transaction that changes the password. */
-  static async replace(tx: Database, versions: Reencrypted[]) {
-    if (!versions.length) return;
-    const revisions = (await tx.kv().read("daHistoryRevisions")) || {};
-    for (const { session, original, data } of versions) {
-      const { sessionContentId, id } = session;
-      const latest = await tx.noteHistory.sessionContent.get(sessionContentId);
-      if (!latest || !isCipher(latest.data) || latest.data.cipher !== original)
-        continue;
-      await tx.noteHistory.sessionContent.collection.update(
-        [sessionContentId],
-        { data },
-        { modify: false, sendEvent: false }
-      );
-      revisions[id] = {
-        revision: (revisions[id]?.revision || 0) + 1,
-        local: true
-      };
-    }
-    await tx.kv().write("daHistoryRevisions", revisions);
   }
 }
 
@@ -369,8 +292,9 @@ function isContent(item: Item): item is ContentItem {
   return item.type === "tiptap" && !!(item as ContentItem).data;
 }
 
-function sameData(a: ContentItem["data"], b: ContentItem["data"]) {
-  if (isCipher(a) || isCipher(b))
-    return isCipher(a) && isCipher(b) && a.cipher === b.cipher;
-  return withoutBlockIds(a) === withoutBlockIds(b);
-}
+/** When, to the millisecond: this also tells whose edit it is. */
+const editedAt = ({
+  dateEdited,
+  dateModified
+}: Pick<ContentItem, "dateEdited" | "dateModified">) =>
+  dateEdited || dateModified;

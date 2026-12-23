@@ -578,9 +578,15 @@ test("vault history rewrites reach original authors and other peers without chan
       const opened = await x.db.vault.decryptContent(content as any, "new");
       expect([p(a.id), p(b.id)]).toContain(opened.data);
       if (x !== c) {
-        await x.db.noteHistory.restore(s.id);
+        // b's vault still has the old one: it is unlocked in the view there
+        await x.db.noteHistory.restore(s.id, {
+          ...(content as any),
+          noteId: NOTE,
+          dateModified: s.dateModified,
+          decrypted: opened
+        });
         // The editor assigns IDs to paragraphs as it opens a restored note.
-        const restored = await x.db.vault.open(NOTE, "new");
+        const restored = await x.db.vault.open(NOTE, x === a ? "new" : "old");
         expect(
           restored?.content?.data.replace(/ data-block-id="[^"]*"/g, "")
         ).toEqual(opened.data);

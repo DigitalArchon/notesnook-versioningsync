@@ -44,7 +44,7 @@ export * from "./api/circle.js";
 export { VAULT_ERRORS } from "./api/vault.js";
 export type { SyncOptions } from "./api/sync/index.js";
 export { sanitizeTag } from "./collections/tags.js";
-export { isReceivedSession } from "./da/received-history.js";
+export { isReceivedSession } from "./da/received-versions.js";
 export { deviceOfSession } from "./da/history-ids.js";
 export {
   recordHistoryDeletions,

@@ -107,7 +107,7 @@ export class SessionContent implements ICollection {
     else if (!sessionContentExists) sessionItem.locked = false;
 
     if (sessionContentExists) {
-      this.collection.update([sessionContentItemId], sessionItem);
+      await this.collection.update([sessionContentItemId], sessionItem);
     } else {
       await this.collection.upsert(sessionItem as SessionContentItem);
     }

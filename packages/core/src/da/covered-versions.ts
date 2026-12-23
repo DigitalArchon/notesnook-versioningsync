@@ -19,53 +19,31 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 import type Database from "../api/index.js";
 import { ContentItem, SessionContentItem } from "../types.js";
-import { isCipher } from "../utils/crypto.js";
-import { makeSessionContentId } from "../utils/id.js";
+import {
+  ReceivedVersion,
+  Revisions,
+  allSetAside,
+  deleteReceived,
+  isSetAside,
+  moveReceived,
+  readReceived
+} from "./received-versions.js";
+import { isSaveOfAVersion, receivedSaves } from "./version-saves.js";
+import { parse, sameData } from "./version-text.js";
 
 /** An edit is dated before the version of it is written, by what saving takes. */
 const SAVING = 10 * 1000;
-/** Encrypted text can't be compared, but the time of an edit can. */
-const SAME_MOMENT = 5 * 1000;
-/** How far on to look for a word that was still being typed. */
-const NEARBY = 100;
-
-type Data = ContentItem["data"];
-type Version = {
-  data?: SessionContentItem["data"] | string | null;
-  dateCreated: number;
-  dateModified: number;
-};
 
 /**
  * With history sync, an edit made on one computer reaches another twice: as the
  * version its editor made, and as the note itself, which "Fuller version
- * history" keeps too. The received one is then left out, but only when it is
- * from the time in which the other was written and has nothing that one lacks:
- * it could also be from a phone, used at the same time.
+ * history" keeps too. The received one is then left out, but only when it
+ * certainly is that edit, as its date tells (see version-saves), or is the same
+ * in every way: it could also be from a phone, used at the same time.
  */
-function covers(version: Version, received: Version) {
-  const date = received.dateModified;
-  if (date < version.dateCreated - SAVING || date > version.dateModified)
-    return false;
-  const [there, here] = [parse(version.data), parse(received.data)];
-  if (!there || !here) return false;
-  if (isCipher(there) || isCipher(here))
-    return (
-      isCipher(there) &&
-      isCipher(here) &&
-      (there.cipher === here.cipher ||
-        version.dateModified - date <= SAME_MOMENT)
-    );
-  return isOnlyAddedTo(here, there);
-}
-
-/** Whether a computer's own version has all of this edit made elsewhere. */
-export async function isCovered(
-  db: Database,
-  noteId: string,
-  data: Data,
-  date: number
-) {
+export async function isCovered(db: Database, received: ReceivedVersion) {
+  const { noteId, date, title, data } = received;
+  if (await isSaveOfAVersion(db, noteId, date)) return true;
   const versions = await db
     .sql()
     .selectFrom("notehistory as v")
@@ -74,134 +52,122 @@ export async function isCovered(
     .where("v.id", "not like", "%_received-%")
     .where("v.dateCreated", "<=", date + SAVING)
     .where("v.dateModified", ">=", date)
-    .select(["c.data", "v.dateCreated", "v.dateModified"])
+    .select(["c.data", "c.title"])
     .execute();
-  const received = { data, dateCreated: date, dateModified: date };
-  return versions.some((version) => covers(version as Version, received));
+  return versions.some(
+    (version) =>
+      (version.title || "") === title && isSame(version.data, data as any)
+  );
+}
+
+function isSame(
+  a: SessionContentItem["data"] | string | null | undefined,
+  b: SessionContentItem["data"] | string | null | undefined
+) {
+  const [one, other] = [parse(a), parse(b)] as ContentItem["data"][];
+  return !!one && !!other && sameData(one, other);
 }
 
 /**
  * Deletes the received versions that a computer's own version covers, here
  * only: each computer does this by itself, so the others need not be told.
- * `compared` has the pairs that stay, so that none is compared again. `next` is
- * called before each, and can end it by throwing. Returns the IDs of the deleted
- * ones.
+ * An edit that one of them had replaced takes its place again.
+ *
+ * `compared` has the pairs that stay, so that none is compared again. `check`
+ * is called before each and before it is final, and ends it by throwing.
+ * Returns the IDs of the deleted ones that were shown.
  */
 export async function dropCovered(
   db: Database,
   compared: Set<string>,
-  next: () => void,
+  check: () => void,
+  noteIds?: string[]
+) {
+  const covered = new Set(await receivedSaves(db, noteIds));
+  for (const id of await identical(db, compared, check, noteIds))
+    covered.add(id);
+
+  const dropped: string[] = [];
+  for (const id of covered) {
+    const isDropped = await db.transaction(async (tx) => {
+      check();
+      const received = await readReceived(tx, id);
+      if (!received || !(await isCovered(tx, received))) return false;
+      // a note that has become local-only has no part in history sync
+      if ((await tx.notes.collection.get(received.noteId))?.localOnly)
+        return false;
+      await deleteReceived(tx, id);
+      if (!isSetAside(id)) await takeBack(tx, id);
+      check();
+      return !isSetAside(id);
+    });
+    if (isDropped) dropped.push(id);
+  }
+  return dropped;
+}
+
+/** Of what was set aside for a version now gone, the latest that stands alone. */
+async function takeBack(tx: Database, id: string) {
+  const revisions = await Revisions.load(tx);
+  for (const aside of (await allSetAside(tx, id)).reverse()) {
+    const version = await readReceived(tx, aside.id);
+    if (!version || (await isCovered(tx, version))) {
+      await deleteReceived(tx, aside.id);
+      continue;
+    }
+    await moveReceived(tx, revisions, aside.id, id);
+    await revisions.save(tx);
+    return;
+  }
+}
+
+/** The received versions that are the same as one a computer made then. */
+async function identical(
+  db: Database,
+  compared: Set<string>,
+  check: () => void,
   noteIds?: string[]
 ) {
   const pairs = await db
     .sql()
     .selectFrom("notehistory as r")
     .innerJoin("notehistory as v", "v.noteId", "r.noteId")
+    .innerJoin("sessioncontent as rc", "rc.id", "r.sessionContentId")
+    .innerJoin("sessioncontent as vc", "vc.id", "v.sessionContentId")
     .where("r.id", "like", "%_received-%")
     .where("v.id", "not like", "%_received-%")
     .whereRef("r.dateModified", "<=", "v.dateModified")
     .where((eb) =>
       eb(eb("r.dateModified", "+", SAVING), ">=", eb.ref("v.dateCreated"))
     )
+    .whereRef("rc.title", "is", "vc.title")
+    .where("r.noteId", "not in", (eb) =>
+      eb.selectFrom("notes").where("localOnly", "==", true).select("id")
+    )
     .$if(!!noteIds, (qb) => qb.where("r.noteId", "in", noteIds as string[]))
     .select([
       "r.id as received",
       "r.dateModified as receivedDate",
       "v.id as version",
-      "v.dateModified as versionDate"
+      "v.dateModified as versionDate",
+      "rc.id as receivedContent",
+      "vc.id as versionContent"
     ])
     .execute();
-  const dropped: string[] = [];
+  const same = new Set<string>();
   for (const pair of pairs) {
-    const key = Object.values(pair).join(" ");
+    const key = Object.values(pair).slice(0, 4).join(" ");
     if (compared.has(key)) continue;
-    next();
-    const isDropped = await db.transaction(async (tx) => {
-      const ids = [pair.received, pair.version];
-      const sessions = await tx.noteHistory.collection.records(ids);
-      const contents = await tx.noteHistory.sessionContent.collection.records(
-        ids.map(makeSessionContentId)
-      );
-      const [received, version] = ids.map((id) => ({
-        session: sessions[id],
-        data: (
-          contents[makeSessionContentId(id)] as SessionContentItem | undefined
-        )?.data
-      }));
-      if (!received.session || !version.session) return false;
-      if (
-        !covers(
-          { ...version.session, data: version.data } as Version,
-          { ...received.session, data: received.data } as Version
-        )
-      )
-        return false;
-      // not through noteHistory.remove(), which tells the other computers
-      await tx.noteHistory.collection.delete([pair.received]);
-      await tx.noteHistory.sessionContent.collection.delete([
-        makeSessionContentId(pair.received)
-      ]);
-      return true;
-    });
-    if (isDropped) dropped.push(pair.received);
+    check();
+    const data = await db
+      .sql()
+      .selectFrom("sessioncontent")
+      .where("id", "in", [pair.receivedContent, pair.versionContent])
+      .select("data")
+      .execute();
+    if (data.length === 2 && isSame(data[0].data, data[1].data))
+      same.add(pair.received);
     else compared.add(key);
   }
-  return dropped;
-}
-
-/**
- * Whether `after` is `before` with nothing taken away, as a text is some time
- * later when someone goes on typing. One word may have grown: the one that was
- * being typed.
- */
-export function isOnlyAddedTo(before: string, after: string) {
-  const [a, b] = [parts(before), parts(after)];
-  // ends[i]: where in b the first i parts of a have all been found
-  const ends = [0];
-  for (let i = 0, j = 0; i < a.length; i++) {
-    while (j < b.length && b[j] !== a[i]) j++;
-    if (j === b.length) break;
-    ends.push(++j);
-  }
-  if (ends.length > a.length) return true;
-
-  // start: from where in b all parts of a after the i-th can be found
-  let start = b.length;
-  for (let i = a.length - 1; i >= 0; i--) {
-    if (
-      i < ends.length &&
-      b
-        .slice(ends[i], Math.min(start, ends[i] + NEARBY))
-        .some((part) => part.startsWith(a[i]))
-    )
-      return true;
-    while (start > 0 && b[start - 1] !== a[i]) start--;
-    if (start === 0) return false;
-    start--;
-  }
-  return false;
-}
-
-/** Its tags, words and signs. Spaces don't count. */
-function parts(html: string) {
-  return (
-    withoutBlockIds(html).match(
-      /<[^>]*>|[\p{L}\p{M}\p{N}]+|[^\s\p{L}\p{M}\p{N}]/gu
-    ) || []
-  );
-}
-
-/** Core gives paragraphs IDs as it stores a note, but not in its versions. */
-export function withoutBlockIds(html: string) {
-  return html.replace(/ data-block-id="[^"]*"/g, "");
-}
-
-/** Encrypted content is stored as JSON. */
-export function parse(data: Version["data"]) {
-  if (typeof data !== "string" || !data.startsWith("{")) return data;
-  try {
-    return JSON.parse(data) as Data;
-  } catch {
-    return data;
-  }
+  return same;
 }
