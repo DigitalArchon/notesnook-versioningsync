@@ -26,3 +26,9 @@ export const LAYOUT = ["Notesnook DA history", "v1"];
 export const ACCOUNT = /^[0-9a-f]{32}$/;
 export const COMPUTER = /^[a-z0-9]{8,32}$/;
 export const PACK = /^[a-z0-9]{1,16}-[0-9a-f]{24}\.nnh$/;
+/** Far more than a pack ever has: one this large is no pack, and isn't read. */
+export const MAX_PACK = 64 * 1024 * 1024;
+
+/** What a write that broke off left behind. A write takes minutes at most. */
+export const PART = /^\..+\.part$/;
+export const PART_IS_OLD = 24 * 60 * 60_000;

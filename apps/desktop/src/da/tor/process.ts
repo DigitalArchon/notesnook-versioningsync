@@ -197,8 +197,9 @@ export class Tor extends EventEmitter {
       }
     });
     control.on("error", () => control.destroy());
+    // without it tor can't be told anything any more, whether it runs or not
     control.on("close", () =>
-      this.failWaiting(new TorError("Tor's control connection closed."))
+      onEnd(new Error(this.lastWarning() || "it no longer answers."))
     );
 
     await this.command("PROTOCOLINFO 1");

@@ -115,6 +115,18 @@ export function createFolderWorker({
 
 export const { folderCall, cancelFolderCalls } = createFolderWorker();
 
+/** Whether there is something at a path: not if it is on a share that has gone. */
+export async function isThere(at: string) {
+  const worker = createFolderWorker();
+  try {
+    return await worker.folderCall<boolean>("exists", { run: "exists", at });
+  } catch {
+    return false;
+  } finally {
+    worker.stop();
+  }
+}
+
 function describe({ code, message }: { code?: string; message: string }) {
   switch (code) {
     case "ENOENT":

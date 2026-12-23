@@ -27,6 +27,7 @@ import {
 } from "fs";
 import { homedir } from "os";
 import path from "path";
+import { socketPath } from "./socket";
 
 const MARK =
   "# Written by Notesnook DA, which starts it with the AppImage it runs from.";
@@ -34,7 +35,8 @@ const MARK =
 /**
  * The command AI tools start. The AppImage's name changes with every version,
  * and it may be moved, so clients are given this instead, and it is written
- * again whenever the app starts.
+ * again whenever the app starts. It says where the app is reached, as a client
+ * may start it without the variable that has the folder's name.
  */
 export const launcherPath = () =>
   path.join(homedir(), ".local", "bin", "notesnook-da-mcp");
@@ -50,7 +52,8 @@ export function writeLauncher() {
       )}`;
   mkdirSync(path.dirname(at), { recursive: true });
   const part = `${at}.part`;
-  writeFileSync(part, `#!/bin/sh\n${MARK}\n${run}\n`);
+  const where = `export NOTESNOOK_MCP_SOCKET=${quote(socketPath())}`;
+  writeFileSync(part, `#!/bin/sh\n${MARK}\n${where}\n${run}\n`);
   chmodSync(part, 0o755);
   renameSync(part, at);
 }

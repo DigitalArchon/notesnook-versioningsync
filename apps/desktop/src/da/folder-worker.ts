@@ -17,10 +17,19 @@ You should have received a copy of the GNU General Public License
 along with this program.  If not, see <http://www.gnu.org/licenses/>.
 */
 
-import { mkdir, open, readFile, readdir, rename, rm, stat } from "fs/promises";
+import { constants } from "fs";
+import { mkdir, open, readdir, rename, rm, stat } from "fs/promises";
 import path from "path";
 import { BackupOutput, BackupRequest } from "./backup-output";
-import { ACCOUNT, COMPUTER, LAYOUT, PACK } from "./layout";
+import {
+  ACCOUNT,
+  COMPUTER,
+  LAYOUT,
+  MAX_PACK,
+  PACK,
+  PART,
+  PART_IS_OLD
+} from "./layout";
 
 /**
  * Reads and writes the folder history is synced through, in a process of its
@@ -42,12 +51,25 @@ const operations = {
       if (!COMPUTER.test(device)) continue;
       for (const name of await names(path.join(root, device)))
         if (PACK.test(name)) packs.push({ device, name });
+        else if (PART.test(name))
+          await removeOld(path.join(root, device, name));
     }
     return packs;
   },
 
   async read(where: Where & { device: string; name: string }) {
-    return (await readFile(file(where))).toString("base64");
+    // others can put things in the folder: a pipe would never end, and what is
+    // too large would fill the window's memory
+    const { O_RDONLY, O_NONBLOCK } = constants;
+    const handle = await open(file(where), O_RDONLY | O_NONBLOCK);
+    try {
+      const info = await handle.stat();
+      if (!info.isFile() || info.size > MAX_PACK)
+        throw new Error("Not a pack: it is no file, or too large.");
+      return (await handle.readFile()).toString("base64");
+    } finally {
+      await handle.close();
+    }
   },
 
   /** Written beside its place and then moved there: whole, or not at all. */
@@ -69,8 +91,24 @@ const operations = {
 
   async remove(where: Where & { device: string; name: string }) {
     await rm(file(where), { force: true });
+  },
+
+  async exists({ at }: { at: string }) {
+    return stat(at).then(
+      () => true,
+      () => false
+    );
   }
 };
+
+/** Best effort: it is in no one's way. */
+async function removeOld(part: string) {
+  try {
+    if (Date.now() - (await stat(part)).mtimeMs > PART_IS_OLD) await rm(part);
+  } catch {
+    // it went by itself, or can't be removed
+  }
+}
 
 function place(folder: string, account: string) {
   if (!path.isAbsolute(folder) || !ACCOUNT.test(account))

@@ -24,7 +24,7 @@ import { mkdir, rm } from "fs/promises";
 import { Server, createServer } from "net";
 import path from "path";
 import { clientKey, newSeed, onionKey, sharedSecret } from "./keys";
-import { Indexes, Packs, put } from "./packs";
+import { Indexes, Packs, put, removeOldParts } from "./packs";
 import {
   Computer,
   PAIRING_PORT,
@@ -51,12 +51,22 @@ const TO_FIND_THE_CODE = 4 * 60_000;
 const MOST_COMPUTERS = 50;
 const MOST_CONNECTIONS = 16;
 
-/** One of the user's other computers. The record with the highest clock holds. */
-type Member = Computer & { clock: number; isRemoved?: boolean };
+/**
+ * One of the user's other computers. Of two records the one of the later pairing
+ * holds; then the one that says it was removed, which nothing but pairing it
+ * again undoes; then the one with the higher clock.
+ */
+type Member = Computer & {
+  clock: number;
+  /** When it was last paired. Records of earlier builds don't have it. */
+  pairedAt?: number;
+  isRemoved?: boolean;
+};
 type Stored = {
   id: string;
   name: string;
   clock: number;
+  pairedAt: number;
   onionSeed: string;
   clientSeed: string;
   members: Record<string, Member>;
@@ -116,9 +126,17 @@ export class Peers extends EventEmitter {
   ) {
     super();
     tor.on("state", (state: TorState) => {
+      // the onions went with it: this computer's is made again with the next
+      if (state.step === "failed" || state.step === "stopped")
+        this.closeServer("sync");
       this.changedState();
+      if (state.step !== "failed") return;
+      if (this.pairing?.isReady) {
+        this.pairingError = state.error;
+        this.cancelCode();
+      }
       // it stopped by itself, or never got through: tried again
-      if (state.step === "failed" && this.isNeeded()) this.schedule(EVERY);
+      if (this.isNeeded()) this.schedule(EVERY);
     });
   }
 
@@ -162,6 +180,11 @@ export class Peers extends EventEmitter {
     this.stored = stored;
     this.packs = new Packs(this.folder, me.id);
     await this.save();
+    for (const tidied of [
+      removeOldParts(path.dirname(this.file)),
+      this.packs.tidy()
+    ])
+      tidied.catch((e) => console.error("Couldn't tidy up:", e));
     this.changedState();
     if (this.isNeeded()) this.schedule(0);
   }
@@ -343,7 +366,15 @@ export class Peers extends EventEmitter {
     if (!stored || signal?.aborted) throw new Error("Cancelled.");
     const { id, name, onion, client } = computer;
     const previous = stored.members[id];
-    const member = { id, name, onion, client, clock: this.nextClock() };
+    const member = {
+      id,
+      name,
+      onion,
+      client,
+      clock: this.nextClock(),
+      // later than any record of it here, whatever this computer's time is
+      pairedAt: Math.max(Date.now(), (previous?.pairedAt || 0) + 1)
+    };
     stored.members[id] = member;
     try {
       await this.save();
@@ -405,7 +436,14 @@ export class Peers extends EventEmitter {
           return {
             ...stored,
             name: me.name,
-            clock: stored.clock + (stored.name === me.name ? 0 : 1)
+            clock: stored.clock + (stored.name === me.name ? 0 : 1),
+            pairedAt: stored.pairedAt || 0,
+            members: Object.fromEntries(
+              Object.values(stored.members).map((member) => [
+                member.id,
+                { ...member, pairedAt: member.pairedAt || 0 }
+              ])
+            )
           };
       } catch (e) {
         console.error("The list of computers can't be read:", e);
@@ -413,6 +451,7 @@ export class Peers extends EventEmitter {
     return {
       ...me,
       clock: 1,
+      pairedAt: 0,
       onionSeed: newSeed(),
       clientSeed: newSeed(),
       members: {},
@@ -431,18 +470,20 @@ export class Peers extends EventEmitter {
     for (const record of records.slice(0, MOST_COMPUTERS) as Member[]) {
       if (!isComputer(record) || !Number.isSafeInteger(record.clock)) continue;
       const { id, name, onion, client, clock } = record;
+      if (!Number.isSafeInteger(record.pairedAt ?? 0)) continue;
       const isRemoved = record.isRemoved === true;
       if (id === stored.id) {
-        if (clock <= stored.clock) continue;
+        if (!isLater(record, stored)) continue;
         isChanged = true;
-        stored.clock = clock;
+        stored.clock = Math.max(clock, stored.clock);
+        stored.pairedAt = record.pairedAt ?? stored.pairedAt;
         if (!isRemoved) continue;
         stored.members = {};
         this.wasRemoved = true;
         break;
       }
       const held = stored.members[id];
-      if (held && clock <= held.clock) continue;
+      if (held && !isLater(record, held)) continue;
       isChanged = true;
       stored.members[id] = {
         id,
@@ -450,6 +491,7 @@ export class Peers extends EventEmitter {
         onion,
         client,
         clock,
+        pairedAt: record.pairedAt ?? held?.pairedAt ?? 0,
         ...(isRemoved ? { isRemoved } : {})
       };
     }
@@ -660,7 +702,8 @@ export class Peers extends EventEmitter {
     this.changedState();
     let release = async () => {};
     try {
-      const own: Member = { ...this.me(), clock: stored.clock };
+      const { clock, pairedAt } = stored;
+      const own: Member = { ...this.me(), clock, pairedAt };
       const [, theirs] = await Promise.all([
         wire.send({
           t: "state",
@@ -702,4 +745,17 @@ export class Peers extends EventEmitter {
   private changedState() {
     this.emit("state", this.state());
   }
+}
+
+/** Whether a record of a computer holds rather than the one there is. */
+function isLater(
+  record: Pick<Member, "clock" | "pairedAt" | "isRemoved">,
+  held: Pick<Member, "clock" | "pairedAt" | "isRemoved">
+) {
+  if (record.pairedAt !== undefined) {
+    const { pairedAt = 0, isRemoved = false } = held;
+    if (record.pairedAt !== pairedAt) return record.pairedAt > pairedAt;
+    if ((record.isRemoved === true) !== isRemoved) return !isRemoved;
+  }
+  return record.clock > held.clock;
 }

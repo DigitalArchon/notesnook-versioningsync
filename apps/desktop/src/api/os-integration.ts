@@ -32,7 +32,6 @@ import { AutoLaunch } from "../utils/autolaunch";
 import { config, DesktopIntegration } from "../utils/config";
 import { bringToFront } from "../utils/bring-to-front";
 import { getTheme, setTheme, Theme } from "../utils/theme";
-import { existsSync } from "fs";
 import { normalizePathString, resolvePath } from "../utils/resolve-path";
 import { observable } from "@trpc/server/observable";
 import { AssetManager } from "../utils/asset-manager";
@@ -41,6 +40,7 @@ import { setupDesktopIntegration } from "../utils/desktop-integration";
 import { setupJumplist } from "../utils/jumplist";
 import { initLocale } from "../utils/locale";
 import { closeWhenSaved } from "../da/closing";
+import { isThere } from "../da/folder";
 import { disableCustomDns, enableCustomDns } from "../utils/custom-dns";
 import type { MenuItem as NNMenuItem } from "@notesnook/ui";
 import { platform } from "os";
@@ -189,7 +189,8 @@ export const osIntegrationRouter = t.router({
         platform() === "win32" ? path.slice(1) : path
       );
 
-      if (!existsSync(resolvedPath)) {
+      // DA fork: asked without waiting for a share that has gone
+      if (!(await isThere(resolvedPath))) {
         if (globalThis.window) {
           await dialog.showMessageBox(globalThis.window, {
             type: "error",

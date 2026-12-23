@@ -25,10 +25,19 @@ import {
   readdir,
   rename,
   rm,
+  stat,
   writeFile
 } from "fs/promises";
 import path from "path";
-import { ACCOUNT, COMPUTER, LAYOUT, PACK } from "../layout";
+import {
+  ACCOUNT,
+  COMPUTER,
+  LAYOUT,
+  MAX_PACK,
+  PACK,
+  PART,
+  PART_IS_OLD
+} from "../layout";
 import { Wire, WireError } from "./wire";
 
 /** A computer's packs, as it last had them itself. */
@@ -57,6 +66,13 @@ export class Packs {
   private readonly spared = new Set<string>();
   constructor(folder: string, private readonly own: string) {
     this.root = path.join(folder, ...LAYOUT);
+  }
+
+  /** Removes what writes left behind that broke off, as when the power went. */
+  async tidy() {
+    for (const account of await names(this.root, ACCOUNT))
+      for (const computer of await names(this.at(account), COMPUTER))
+        await removeOldParts(this.at(account, computer));
   }
 
   async indexes(): Promise<Indexes> {
@@ -163,7 +179,7 @@ export class Packs {
       const bytes = await readFile(
         path.join(this.at(account, computer), name)
       ).catch(() => Buffer.alloc(0));
-      await wire.sendBytes(bytes);
+      await wire.sendBytes(bytes.length > MAX_PACK ? Buffer.alloc(0) : bytes);
     }
   }
 
@@ -249,6 +265,14 @@ export function put(file: string, bytes: Buffer) {
       throw error;
     }
   });
+}
+
+export async function removeOldParts(folder: string) {
+  for (const name of await names(folder, PART)) {
+    const part = path.join(folder, name);
+    const { mtimeMs } = await stat(part).catch(() => ({ mtimeMs: Infinity }));
+    if (Date.now() - mtimeMs > PART_IS_OLD) await rm(part, { force: true });
+  }
 }
 
 async function names(folder: string, like: RegExp) {

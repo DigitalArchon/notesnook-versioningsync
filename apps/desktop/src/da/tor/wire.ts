@@ -18,9 +18,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 */
 
 import { Socket, connect } from "net";
+import { MAX_PACK } from "../layout";
 
 const MAX_MESSAGE = 16 * 1024 * 1024;
-const MAX_BYTES = 128 * 1024 * 1024;
 const FRAME_LIMIT = 180_000; // Tor can be slow
 // mostly it takes seconds; when it doesn't, another way there is quicker than more waiting
 const TO_REACH_IT = 60_000;
@@ -96,7 +96,7 @@ export class Wire {
   }
 
   receiveBytes(limit = FRAME_LIMIT) {
-    return this.frame("B", MAX_BYTES, limit);
+    return this.frame("B", MAX_PACK, limit);
   }
 
   private async write(kind: "J" | "B", bytes: Buffer) {

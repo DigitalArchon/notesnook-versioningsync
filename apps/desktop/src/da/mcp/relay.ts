@@ -28,7 +28,11 @@ import path from "path";
 const key = process.env.NOTESNOOK_MCP_TOKEN?.trim();
 const at =
   process.env.NOTESNOOK_MCP_SOCKET ||
-  path.join(process.env.XDG_RUNTIME_DIR || "", "notesnook-da", "mcp.sock");
+  path.join(
+    process.env.XDG_RUNTIME_DIR || `/run/user/${process.getuid?.()}`,
+    "notesnook-da",
+    "mcp.sock"
+  );
 
 function stop(message: string): never {
   process.stderr.write(`Notesnook DA: ${message}\n`);
@@ -39,6 +43,9 @@ if (!key)
   stop(
     "NOTESNOOK_MCP_TOKEN isn't set. Add this tool in Settings, DA Config, which says what to set."
   );
+
+// never one in whatever folder the client happens to be in
+if (!path.isAbsolute(at)) stop(`${at} isn't a full path.`);
 
 const app = connect(at);
 app.setEncoding("utf8");
