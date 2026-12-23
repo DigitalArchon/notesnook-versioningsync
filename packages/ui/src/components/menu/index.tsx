@@ -25,7 +25,7 @@ import React, {
   PropsWithChildren
 } from "react";
 import { Box, FlexProps, Text } from "@theme-ui/components";
-import { getPosition } from "../../utils/position.js";
+import { submenuPosition } from "../../da/submenu-position.js";
 import { LazyMenuItemsLoader, MenuButtonItem, MenuItem } from "./types.js";
 import { useFocus } from "./use-focus.js";
 import { MenuSeparator } from "./menu-separator.js";
@@ -84,10 +84,10 @@ export function Menu(props: MenuProps) {
     function repositionSubmenu() {
       if (!subMenuRef.current || !menuItemElement) return;
 
-      const { top, left } = getPosition(subMenuRef.current, {
-        target: menuItemElement,
-        location: "right"
-      });
+      const { top, left } = submenuPosition(
+        subMenuRef.current,
+        menuItemElement
+      );
       subMenuRef.current.style.top = `${top}px`;
       subMenuRef.current.style.left = `${left}px`;
     }
