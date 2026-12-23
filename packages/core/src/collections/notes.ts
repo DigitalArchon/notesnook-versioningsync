@@ -50,6 +50,9 @@ export type ExportOptions = {
   embedMedia?: boolean;
 };
 
+/** DA fork: the note was locked on another device while it was open here. */
+export const NOTE_LOCKED = "The note was locked while saving. Unlock it first.";
+
 export class Notes implements ICollection {
   name = "notes";
   cache: { archived: string[] } = { archived: [] };
@@ -132,7 +135,7 @@ export class Notes implements ICollection {
           item.id &&
           (await tx.content.findByNoteId(id))?.locked
         )
-          throw new Error("The note was locked while saving. Unlock it first.");
+          throw new Error(NOTE_LOCKED);
       }
       let contentId = item.contentId;
       let dateEdited = preparedContent?.dateEdited || item.dateEdited;

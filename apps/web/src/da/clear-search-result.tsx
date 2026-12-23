@@ -60,6 +60,7 @@ export function ClearSearchResult({ item }: { item: HighlightedResult }) {
   const open = (options: { openInNewTab?: boolean; matchId?: string } = {}) =>
     useEditorStore.getState().openSession(item.id, {
       rawContent: item.rawContent,
+      rawContentDate: item.rawContentDate,
       activeSearchResultId: options.matchId,
       ...(options.openInNewTab ? { openInNewTab: true } : { force: true })
     });

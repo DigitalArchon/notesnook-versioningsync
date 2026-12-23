@@ -564,6 +564,8 @@ export type Match = {
 
 export interface HighlightedResult extends BaseItem<"searchResult"> {
   rawContent?: string;
+  /** DA fork: `dateModified` of the content that `rawContent` was made from */
+  rawContentDate?: number;
   title: Match[];
   content: Match[][];
   rank: number;

@@ -154,18 +154,23 @@ function DiffViewer(props: DiffViewerProps) {
               variant="secondary"
               data-test-id="restore-session"
               onClick={async () => {
-                const { closeTabs, openSession, getSessionsForNote } =
-                  useEditorStore.getState();
+                const {
+                  openSession,
+                  getSessionsForNote,
+                  reopenSession,
+                  flushPendingEdits
+                } = useEditorStore.getState();
 
+                // DA fork: what was typed last goes under it, not over it
+                await flushPendingEdits(session.note.id);
                 if (!(await restoreVersion(session, content))) return;
-
-                closeTabs(
-                  session.id,
-                  ...getSessionsForNote(session.note.id).map((s) => s.id)
-                );
 
                 await notesStore.refresh();
                 await openSession(session.note.id, { force: true });
+                // other tabs of the note still have the text it replaced
+                for (const other of getSessionsForNote(session.note.id))
+                  if (other.tabId !== session.tabId)
+                    await reopenSession(other.id);
               }}
               mr={2}
               sx={{

@@ -53,13 +53,15 @@ function SearchResult(props: SearchResultProps) {
         onClick={() => {
           useEditorStore.getState().openSession(item.id, {
             rawContent: item.rawContent,
+            rawContentDate: item.rawContentDate,
             force: true
           });
         }}
         onMiddleClick={() => {
           useEditorStore.getState().openSession(item.id, {
             openInNewTab: true,
-            rawContent: item.rawContent
+            rawContent: item.rawContent,
+            rawContentDate: item.rawContentDate
           });
         }}
         title={
@@ -145,6 +147,7 @@ function SearchResult(props: SearchResultProps) {
               onClick={() => {
                 useEditorStore.getState().openSession(item.id, {
                   rawContent: item.rawContent,
+                  rawContentDate: item.rawContentDate,
                   force: true,
                   activeSearchResultId: match[0].id
                 });
@@ -153,6 +156,7 @@ function SearchResult(props: SearchResultProps) {
                 useEditorStore.getState().openSession(item.id, {
                   openInNewTab: true,
                   rawContent: item.rawContent,
+                  rawContentDate: item.rawContentDate,
                   activeSearchResultId: match[0].id
                 });
               }}

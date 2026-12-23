@@ -383,10 +383,11 @@ export default class Vault {
     try {
       return await this.saveOrFail(note);
     } catch (e) {
-      const { vaultLocked, otherPassword } = VAULT_ERRORS;
+      // (a note can arrive locked before the vault it is in does)
+      const { vaultLocked, otherPassword, noVault } = VAULT_ERRORS;
       if (
         content &&
-        [vaultLocked, otherPassword].includes((e as Error).message)
+        [vaultLocked, otherPassword, noVault].includes((e as Error).message)
       )
         this.keep({ id, sessionId, content, date: Date.now() });
       throw e;

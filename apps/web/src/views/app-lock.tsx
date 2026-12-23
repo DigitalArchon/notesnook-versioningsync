@@ -37,6 +37,13 @@ import { getDocumentTitle, setDocumentTitle } from "../utils/dom";
 import { CredentialWithoutSecret, useKeyStore } from "../interfaces/key-store";
 import { strings } from "@notesnook/intl";
 import { DialogManager } from "../common/dialog-manager";
+import { useEditorStore } from "../stores/editor-store";
+
+/** DA fork: the editors go away with everything else, so what they hold is saved. */
+function lockApp() {
+  useEditorStore.getState().saveUnsaved();
+  useKeyStore.getState().relock();
+}
 
 export default function AppLock(props: PropsWithChildren<unknown>) {
   const credentials = useKeyStore((store) => store.activeCredentials());
@@ -112,12 +119,12 @@ export default function AppLock(props: PropsWithChildren<unknown>) {
 
     if (lockAfter.value > 0) {
       const stop = startIdleDetection(lockAfter.value * 60 * 1000, () =>
-        useKeyStore.getState().relock()
+        lockApp()
       );
       return () => stop();
     } else if (lockAfter.value === 0) {
       const stop = onPageVisibilityChanged((_, hidden) => {
-        if (hidden) useKeyStore.getState().relock();
+        if (hidden) lockApp();
       });
 
       return () => stop();

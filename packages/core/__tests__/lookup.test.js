@@ -291,6 +291,21 @@ describe("notesWithHighlighting", () => {
       expect(item.content[0][0].prefix).toBe("<img src=x onerror=alert(1)> ");
     }));
 
+  test("a result says which text it was made from", () =>
+    databaseTest().then(async (db) => {
+      const id = await db.notes.add({
+        title: "dated",
+        content: { type: "tiptap", data: "<p>hello there</p>" }
+      });
+      const filtered = await db.lookup.notesWithHighlighting(
+        "hello",
+        db.notes.all
+      );
+      const { item } = await filtered.item(0);
+      const content = await db.content.findByNoteId(id);
+      expect(item.rawContentDate).toBe(content.dateModified);
+    }));
+
   test("search notes with unbalanced quotes should highlight the match", () =>
     noteTest({
       title: "quotes",

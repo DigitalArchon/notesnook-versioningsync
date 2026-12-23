@@ -479,3 +479,20 @@ test("an edit that waits is saved when the vault is gone and its notes are open 
   expect(db.vault.hasKeptEdit(ids[1])).toBe(true);
   expect((await db.content.findByNoteId(ids[1]))?.locked).toBe(true);
 });
+
+test("an edit is kept when its note arrived locked before the vault it is in", async () => {
+  const { db, ids } = await vaultOf("one");
+  await db.vault.lock();
+  const vault = (await db.vaults.default())!;
+  await db.vaults.collection.delete([vault.id]);
+  await expect(save(db, ids[0], "typed", "2")).rejects.toThrow(
+    VAULT_ERRORS.noVault
+  );
+  expect(db.vault.hasKeptEdit(ids[0])).toBe(true);
+
+  await db.vaults.collection.put([vault as any]);
+  await db.vault.unlock("old");
+  await vi.waitFor(async () =>
+    expect(await open(db, ids[0], "old")).toBe(p("typed"))
+  );
+});

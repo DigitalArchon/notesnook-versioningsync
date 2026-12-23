@@ -339,8 +339,8 @@ export default class Lookup {
             ? await db
                 .selectFrom("content")
                 .where("noteId", "in", contentMatches)
-                .select(["data", "noteId as id"])
-                .$castTo<{ data: string; id: string }>()
+                .select(["data", "noteId as id", "dateModified"])
+                .$castTo<{ data: string; id: string; dateModified: number }>()
                 .execute()
             : [];
 
@@ -361,6 +361,7 @@ export default class Lookup {
           });
           if (result.content.length === 0) continue;
           result.rawContent = highlighted;
+          result.rawContentDate = html.dateModified;
         }
 
         const resultsWithMissingTitle = results

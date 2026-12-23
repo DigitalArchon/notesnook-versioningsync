@@ -42,9 +42,11 @@ export * from "./api/subscriptions.js";
 export * from "./api/pricing.js";
 export * from "./api/circle.js";
 export { VAULT_ERRORS } from "./api/vault.js";
+export { NOTE_LOCKED } from "./collections/notes.js";
 export type { SyncOptions } from "./api/sync/index.js";
 export { sanitizeTag } from "./collections/tags.js";
 export { isReceivedSession } from "./da/received-versions.js";
+export { keepInHistory } from "./da/received-history.js";
 export { deviceOfSession } from "./da/history-ids.js";
 export {
   recordHistoryDeletions,

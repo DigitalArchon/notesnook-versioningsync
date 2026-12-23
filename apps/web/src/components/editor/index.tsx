@@ -59,7 +59,7 @@ import {
   downloadAttachment,
   previewImageAttachment
 } from "../../common/attachments";
-import { EVENTS } from "@notesnook/core";
+import { EVENTS, keepInHistory } from "@notesnook/core";
 import { db } from "../../common/db";
 import Titlebox, { resizeTextarea } from "./title-box";
 import Config from "../../utils/config";
@@ -287,7 +287,8 @@ function EditorView({
   useEffect(() => {
     const event = db.eventManager.subscribe(
       EVENTS.syncItemMerged,
-      async (item?: MaybeDeletedItem<Item>) => {
+      // DA fork: a change an AI tool made here isn't something to turn off
+      async (item?: MaybeDeletedItem<Item>, isFromHere?: boolean) => {
         if (
           session.type === "new" ||
           !editor ||
@@ -295,7 +296,7 @@ function EditorView({
           !item ||
           isDeleted(item) ||
           (item.type !== "tiptap" && item.type !== "note") ||
-          !appstore.get().isRealtimeSyncEnabled
+          (!appstore.get().isRealtimeSyncEnabled && isFromHere !== true)
         ) {
           console.log("ignoring real time sync");
           return;
@@ -305,6 +306,14 @@ function EditorView({
           item.type === "tiptap" && item.noteId === session.note.id;
         const isNote = item.type === "note" && item.id === session.note.id;
         if (isContent && lastChangedTime.current < item.dateModified) {
+          // DA fork: what is typed here and not saved yet stays, and goes over
+          // the other text when it is saved, so that becomes a version
+          if (useEditorStore.getState().hasUnsavedText(session.id)) {
+            await keepInHistory(db, item, session.note.title).catch((e) =>
+              logger.error(e, "Couldn't keep a received text as a version")
+            );
+            return;
+          }
           if (!item.locked) {
             if (!session.content)
               session.content = { type: "tiptap", data: item.data };
@@ -683,7 +692,7 @@ export function Editor(props: EditorProps) {
             setEditorSaveState(id, SaveState.NotSaved);
         }}
         onAutoSaveDisabled={() => {
-          setEditorSaveState(id, SaveState.NotSaved);
+          // DA fork: opening a large note is no edit: see onUnsavedEdit
           if (autoSaveToast.show === false) return;
           const { hide } = showToast(
             "error",

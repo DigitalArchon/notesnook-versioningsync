@@ -25,6 +25,9 @@ const fake = vi.hoisted(() => ({
   /** Saving waits for this. */
   writing: undefined as Promise<void> | undefined,
   fail: false,
+  /** Its message, if the note's writing is refused. */
+  refusal: "",
+  content: { type: "tiptap", data: "prior", dateModified: 1 },
   saved: [] as {
     id?: string;
     title?: string;
@@ -32,7 +35,8 @@ const fake = vi.hoisted(() => ({
     text?: string;
   }[],
   note: { id: "note", contentId: "content", title: "Title", type: "note" },
-  events: new Map<string, () => void>(),
+  events: new Map<string, (item?: unknown) => void>(),
+  lockedNotes: new Set<string>(),
   /** What was typed when the vault was locked. */
   kept: [] as string[]
 }));
@@ -49,11 +53,14 @@ vi.mock("../src/common/db", () => {
         add: async ({ id, title, pinned, content }: any) => {
           await fake.writing;
           if (fake.fail) throw new Error("Write failed");
+          if (fake.refusal) throw new Error(fake.refusal);
+          if (content) fake.content = { ...fake.content, ...content };
           fake.saved.push({ id, title, pinned, text: content?.data });
           return fake.note.id;
         },
         tags: async () => [],
-        note: async () => fake.note
+        note: async (id?: string) => ({ ...fake.note, id: id ?? fake.note.id }),
+        exists: async () => true
       },
       attachments: { ofNote: () => ({ count: async () => 0 }) },
       fs: () => ({ cancel: async () => {} }),
@@ -68,11 +75,11 @@ vi.mock("../src/common/db", () => {
         getDefaultNotebook: () => undefined,
         getDefaultTag: () => undefined
       },
-      content: { get: async () => ({ type: "tiptap", data: "prior" }) },
+      content: { get: async () => ({ ...fake.content }) },
       relations: { to: () => ({ get: async () => [] }) },
-      vaults: { itemExists: async () => false },
+      vaults: { itemExists: async ({ id }: any) => fake.lockedNotes.has(id) },
       eventManager: {
-        subscribe: (name: string, handler: () => void) => {
+        subscribe: (name: string, handler: (item?: unknown) => void) => {
           fake.events.set(name, handler);
           return { unsubscribe() {} };
         }
@@ -112,7 +119,7 @@ vi.mock("../src/components/editor/manager", () => ({
     })
   }
 }));
-import { EVENTS } from "@notesnook/core";
+import { EVENTS, NOTE_LOCKED } from "@notesnook/core";
 import { showToast } from "../src/utils/toast";
 import {
   SaveState,
@@ -133,6 +140,9 @@ beforeEach(() => {
   fake.kept = [];
   fake.writing = undefined;
   fake.fail = false;
+  fake.refusal = "";
+  fake.content = { type: "tiptap", data: "prior", dateModified: 1 };
+  fake.lockedNotes.clear();
   aboutToSave.clear();
   vi.mocked(showToast).mockClear();
 });
@@ -193,7 +203,9 @@ test("what was typed in a large note waits for the vault to be unlocked, if that
   await vi.waitFor(() =>
     expect(showToast).toHaveBeenCalledWith(
       "error",
-      expect.stringContaining("saved once you unlock")
+      expect.stringContaining("saved once you unlock"),
+      expect.anything(),
+      0 // until it is read
     )
   );
   expect(fake.saved).toEqual([]);
@@ -409,4 +421,85 @@ test("a note deleted elsewhere offers no copy if it had no unsaved changes", asy
     deleted: true
   });
   expect(showToast).not.toHaveBeenCalled();
+});
+
+const textOf = (id: string) =>
+  (useEditorStore.getState().getSession(id) as any)?.content?.data;
+
+test("a search result opens the note as it is, not as it was when it was searched", async () => {
+  const { store, id } = openNote(false, SaveState.Saved);
+  const result = { force: true, rawContent: "highlighted", rawContentDate: 1 };
+  await store.openSession(fake.note.id, result);
+  expect(textOf(id)).toBe("highlighted");
+  fake.content = { type: "tiptap", data: "corrected", dateModified: 2 };
+  await store.openSession(fake.note.id, result);
+  expect(textOf(id)).toBe("corrected");
+});
+
+test("what was typed a moment before the note is opened again is in it", async () => {
+  const { store, id } = openNote(false, SaveState.Saved);
+  aboutToSave.add(id);
+  await store.openSession(fake.note.id, { force: true });
+  expect(fake.saved).toMatchObject([{ text: "typed" }]);
+  expect(textOf(id)).toBe("typed");
+});
+
+test("text that can't be saved stays in the editor when the note is opened again", async () => {
+  const { store, id } = openNote(false, SaveState.Saved);
+  useEditorStore.setState((state) => {
+    (state.sessions.find((s) => s.id === id) as any).content = { data: "mine" };
+  });
+  aboutToSave.add(id);
+  fake.fail = true;
+  await store.openSession(fake.note.id, { force: true });
+  expect(textOf(id)).toBe("mine");
+});
+
+test("what is typed while a note arrives locked waits for the vault", async () => {
+  const { store, id } = openNote(false, SaveState.Saved);
+  fake.refusal = NOTE_LOCKED;
+  aboutToSave.add(id);
+  store.saveSessionContentIfNotSaved(id);
+  await vi.waitFor(() => expect(fake.kept).toEqual(["typed"]));
+});
+
+test("a note locked elsewhere in another tab leaves the one being typed in alone", async () => {
+  const { store, id: background } = openNote(false, SaveState.Saved);
+  await store.init();
+  const { id: active, tabId } = openNote(false, SaveState.Saved);
+  useEditorStore.setState((state) => {
+    (state.sessions.find((s) => s.id === active) as any).note.id = "other";
+  });
+  fake.lockedNotes.add(fake.note.id);
+  fake.events.get(EVENTS.syncItemMerged)!({
+    id: fake.note.contentId,
+    type: "tiptap",
+    noteId: fake.note.id,
+    locked: true
+  });
+  await vi.waitFor(() =>
+    expect(store.getSession(background)?.type).toBe("locked")
+  );
+  expect(textOf(background)).toBeUndefined();
+  expect(useEditorStore.getState().activeTabId).toBe(tabId);
+  expect(store.getActiveSession()?.id).toBe(active);
+  expect(store.getSession(active)?.type).toBe("default");
+});
+
+test("a draft saved while another note opens in its tab isn't replaced by it", async () => {
+  const { store, tabId, id } = openNote(false, SaveState.Saved);
+  aboutToSave.add(id);
+  store.addSession({
+    type: "default",
+    id,
+    tabId,
+    note: { ...fake.note, id: "other" },
+    saveState: SaveState.Saved,
+    sessionId: "1"
+  } as any);
+  await vi.waitFor(() =>
+    expect(fake.saved).toMatchObject([{ id: fake.note.id, text: "typed" }])
+  );
+  expect((store.getSession(id) as any).note.id).toBe(fake.note.id);
+  expect((store.getActiveSession() as any).note.id).toBe("other");
 });
