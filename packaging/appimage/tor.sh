@@ -36,6 +36,6 @@ grep -q "^Tor version $TOR_VERSION\." "$W/tor-version" && grep -q 'GNU General P
     { echo "the bundled tor isn't the one pins.sh names:" >&2; cat "$W/tor-version" >&2; exit 1; }
 install -m 644 "$P"/licenses/tor/*.txt "$LICENCES/texts/"
 sed -e "s|@TOR_VERSION@|$TOR_VERSION|g" -e "s|@TOR_DEB@|$TOR_DEB|g" -e "s|@TOR_SOURCE_SHA256@|$TOR_SOURCE_SHA256|g" \
-    -e "s|@TOR_RELEASE@|${TOR_FALLBACK_URL%/*}|g" "$P/licenses/tor-notice.txt" > "$LICENCES/NOTICE.txt"
+    -e "s|@TOR_RELEASE@|$(dirname "${TOR_FALLBACK_URL/\/download\//\/tag\/}")|g" "$P/licenses/tor-notice.txt" > "$LICENCES/NOTICE.txt"
 for entry in "${TOR_LIBRARY_DEBS[@]}"; do echo "  ${entry%% *}"; done >> "$LICENCES/NOTICE.txt"
 echo "tor $TOR_VERSION, with $(($(find "$TORDIR" -type f | wc -l) - 1)) libraries"

@@ -56,6 +56,14 @@ export npm_config_cache=/cache/npm npm_config_update_notifier=false npm_config_f
 cd "$W/src"
 node "$P/list-packages.mjs" > "$W/packages"
 echo . >> "$W/packages"
+# A package whose lockfile has no hash for it would be taken as it comes.
+while read -r dir; do
+    node -e '
+        const packages = Object.entries(require(process.argv[1]).packages);
+        const bare = packages.filter(([k, v]) => k.startsWith("node_modules/") && !v.link && !v.inBundle && !v.integrity);
+        if (bare.length) { console.error(`${process.argv[1]}: no hash for ${bare.map(([k]) => k.slice(13)).join(", ")}`); process.exit(1); }
+    ' "$PWD/$dir/package-lock.json"
+done < "$W/packages"
 npm_ci() {  # [--offline]: every package's node_modules, four at a time (each in its own folder)
     xargs -a "$W/packages" -P 4 -I{} bash -c '
         cd "$1" && shift && npm ci --legacy-peer-deps --ignore-scripts --no-progress --loglevel=error "$@" >/dev/null ||
