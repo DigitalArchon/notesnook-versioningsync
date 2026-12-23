@@ -31,26 +31,35 @@ let isSaved = false;
 let isSaving = false;
 let whenDecided: (() => void) | undefined;
 
+/** The page that may have something to save, unless it is gone. */
+function pageToAsk() {
+  const window = globalThis.window;
+  if (isSaved || !window || window.isDestroyed()) return;
+  const contents = window.webContents;
+  if (contents.isDestroyed() || contents.isCrashed()) return;
+  return contents;
+}
+
+/**
+ * Its frame is asked, as `webContents.executeJavaScript` first waits until all
+ * of the page is loaded, also a slow image in a note.
+ */
+const askToSave = async (contents: Electron.WebContents) =>
+  contents.mainFrame.executeJavaScript(
+    "globalThis.daBeforeClosing?.() ?? true"
+  );
+
 /** Ends the app, or its window, once the window has saved what was typed last. */
 export async function closeWhenSaved(close: () => void) {
-  const contents = globalThis.window?.webContents;
-  if (
-    isSaved ||
-    !contents ||
-    contents.isDestroyed() ||
-    contents.isCrashed() ||
-    contents.isLoadingMainFrame()
-  )
-    return close();
   whenDecided = close;
+  const contents = pageToAsk();
+  if (!contents) return closeNow();
   if (isSaving) return;
 
   isSaving = true;
   let timer: ReturnType<typeof setTimeout> | undefined;
   const answer = await Promise.race([
-    contents
-      .executeJavaScript("globalThis.daBeforeClosing?.() ?? true")
-      .catch(() => true),
+    askToSave(contents).catch(() => true),
     new Promise((resolve) => {
       timer = setTimeout(() => resolve(true), TIME_TO_SAVE);
     })
@@ -73,7 +82,7 @@ export function closeNow() {
  */
 export function saveBeforeQuitting() {
   app.prependListener("before-quit", (event) => {
-    if (isSaved || !globalThis.window) return;
+    if (!pageToAsk()) return;
     event.preventDefault();
     void closeWhenSaved(() => app.quit());
   });
@@ -82,8 +91,8 @@ export function saveBeforeQuitting() {
 /** For the window's own close button, unless that only hides the window. */
 export function saveBeforeClosing(window: Electron.BrowserWindow) {
   window.on("close", (event) => {
-    if (isSaved || config.desktopSettings.closeToSystemTray) return;
+    if (config.desktopSettings.closeToSystemTray || !pageToAsk()) return;
     event.preventDefault();
-    void closeWhenSaved(() => window.close());
+    void closeWhenSaved(() => window.isDestroyed() || window.close());
   });
 }
