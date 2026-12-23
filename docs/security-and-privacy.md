@@ -111,6 +111,10 @@ Off until you turn it on. The app has no AI in it, and contacts none.
   there. Give such a tool only what you would paste into it yourself.
 - **Only programs on this computer can connect,** with the key you gave them: through a socket only your user can open,
   or, with a second switch, at `127.0.0.1`.
+- **DA Assistant connects the same way,** with a key and a profile of its own, set in the same place. It saves a
+  conversation as a note when you press its button, and looks notes up when you ask it about them. It may do that
+  without asking you each time, unless you turn asking on for its profile. A note it saved and you have changed since is
+  never overwritten.
 - With "Sync access profiles between your computers" on, profiles go to your other computers with the version history.
   A change that gives more access waits until you accept it there, unless you turn that off too.
 

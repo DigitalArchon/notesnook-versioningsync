@@ -35,7 +35,10 @@ turn them on:
   the vault and the trash are never given. By default you are asked before each change, and the app lists which
   tool used which notes. Earlier titles and text can be restored while their versions are in history. The access
   profiles, which say what a tool may do, can go to your other computers with the version history. The app itself
-  has no AI in it.
+  has no AI in it;
+- **Saving chats from [DA Assistant](https://github.com/DigitalArchon/DAAssistant):** with the same access for AI
+  tools, it can save a whole conversation as a note with one click, pictures included, and answer questions from the
+  notes you let it read.
 
 ## What else is different
 
