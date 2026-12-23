@@ -30,13 +30,44 @@ import {
 } from "../../stores/editor-store";
 import { ScrollSync, ScrollSyncPane } from "react-scroll-sync";
 import { Editor } from "../editor";
-import { ContentItem, Note } from "@notesnook/core";
+import { ContentItem, Note, VAULT_ERRORS } from "@notesnook/core";
+import Vault from "../../common/vault";
 import { UnlockView } from "../unlock";
 import { getFormattedDate } from "@notesnook/common";
 import { diff } from "diffblazer";
 import { strings } from "@notesnook/intl";
 import { escapeUTF8 } from "entities";
 import { showToast } from "../../utils/toast";
+
+/** DA fork: exactly what is shown, not what it is by now. */
+async function restoreVersion(
+  session: DiffEditorSession,
+  shown?: ContentItem
+): Promise<boolean> {
+  try {
+    await db.noteHistory.restore(session.historySessionId, {
+      ...session.content,
+      title: session.oldTitle,
+      // unlocked in this view, maybe with an earlier password
+      decrypted:
+        session.content.locked && shown && !shown.locked
+          ? { type: shown.type, data: shown.data }
+          : undefined
+    });
+    return true;
+  } catch (e) {
+    const { message } = e as Error;
+    if (message === VAULT_ERRORS.vaultLocked)
+      return (await Vault.unlockVault()) && restoreVersion(session, shown);
+    showToast(
+      "error",
+      message === VAULT_ERRORS.noVault
+        ? "There is no vault to open this version with. Unlock it here with its password first."
+        : message
+    );
+    return false;
+  }
+}
 
 type DiffViewerProps = { session: ConflictedEditorSession | DiffEditorSession };
 function DiffViewer(props: DiffViewerProps) {
@@ -124,16 +155,7 @@ function DiffViewer(props: DiffViewerProps) {
                 const { closeTabs, openSession, getSessionsForNote } =
                   useEditorStore.getState();
 
-                // DA fork: exactly what is shown, not what it is by now
-                try {
-                  await db.noteHistory.restore(session.historySessionId, {
-                    ...session.content,
-                    title: session.oldTitle
-                  });
-                } catch (e) {
-                  showToast("error", (e as Error).message);
-                  return;
-                }
+                if (!(await restoreVersion(session, content))) return;
 
                 closeTabs(
                   session.id,

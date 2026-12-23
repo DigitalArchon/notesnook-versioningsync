@@ -23,7 +23,7 @@ import { store as appStore } from "./app-store";
 import { useStore as useSettingStore } from "./setting-store";
 import { db } from "../common/db";
 import BaseStore from ".";
-import { EVENTS } from "@notesnook/core";
+import { EVENTS, VAULT_ERRORS } from "@notesnook/core";
 import { logger } from "../utils/logger";
 import Config from "../utils/config";
 import { setDocumentTitle } from "../utils/dom";
@@ -256,6 +256,10 @@ class EditorStore extends BaseStore<EditorStore> {
     });
 
     db.eventManager.subscribe(EVENTS.vaultLocked, () => {
+      // DA fork: what isn't saved yet of a large note is kept until it is open
+      for (const session of this.get().sessions)
+        if (isLockedSession(session))
+          this.saveSessionContentIfNotSaved(session.id);
       this.set((state) => {
         state.sessions = state.sessions.map((session) => {
           if (isLockedSession(session)) {
@@ -998,7 +1002,8 @@ class EditorStore extends BaseStore<EditorStore> {
       const isContentUnsaved =
         !partial.content &&
         this.getSession(id, ["default"])?.saveState === SaveState.NotSaved;
-      this.setSaveState(id, 0);
+      // it stays unsaved meanwhile, for closing the tab to save it
+      if (!isContentUnsaved) this.setSaveState(id, 0);
       try {
         // Get session again as it might have changed to default.
         const currentSession =
@@ -1114,9 +1119,16 @@ class EditorStore extends BaseStore<EditorStore> {
             : SaveState.Saved
         );
       } catch (err) {
+        const isWaiting =
+          err instanceof Error &&
+          err.message === VAULT_ERRORS.vaultLocked &&
+          "note" in session &&
+          db.vault.hasKeptEdit(session.note.id);
         showToast(
           "error",
-          err instanceof Error && err.stack
+          isWaiting
+            ? "The vault was locked before what you typed last was saved. (Its password may have been changed on another device.) It is saved once you unlock the vault, so do that before you quit."
+            : err instanceof Error && err.stack
             ? err.message + err.stack
             : JSON.stringify(err)
         );

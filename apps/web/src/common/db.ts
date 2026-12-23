@@ -108,6 +108,7 @@ async function initializeDatabase(persistence: DatabasePersistence) {
       return typeof limit.caption === "number" ? limit.caption : undefined;
     },
     daFullerHistory: () => useDAFeatures.getState().fullerHistory,
+    daSyncHistory: () => useDAFeatures.getState().syncHistory,
     batchSize: 100
   });
 
