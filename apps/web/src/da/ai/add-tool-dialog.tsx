@@ -18,7 +18,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 */
 
 import { Button, Flex, Label, Text } from "@theme-ui/components";
-import { Notebook } from "@notesnook/core";
+import { AccessProfile, Notebook } from "@notesnook/core";
 import { ReactNode, useEffect, useState } from "react";
 import { BaseDialogProps, DialogManager } from "../../common/dialog-manager";
 import { db } from "../../common/db";
@@ -60,6 +60,11 @@ export const AddAIToolDialog = DialogManager.register(function AddAIToolDialog({
       .items(undefined, { sortBy: "title", sortDirection: "asc" })
       .then(setNotebooks);
   }, []);
+  const chosen = profiles.find(({ id }) => id === profile);
+  const isNew = isApp && !chosen;
+  // an app is of no use without a notebook to save to
+  const asksWhere =
+    isNew || (isApp && chosen && !savesSomewhere(chosen, notebooks));
   const choose = (client: string) => {
     const { isApp, name } = CLIENTS[client];
     setClient(client);
@@ -113,7 +118,13 @@ export const AddAIToolDialog = DialogManager.register(function AddAIToolDialog({
           const { setup } = CLIENTS[client];
           try {
             const id =
-              profile || (await profileForApp(name.trim(), notebook, reads));
+              isApp && !profile
+                ? await addProfile(name.trim(), {
+                    everything: reads,
+                    askFirst: false
+                  })
+                : profile;
+            if (asksWhere) await letSaveTo(id, notebook, name.trim());
             setProfile(id);
             const key = await addTool(name.trim(), client, id);
             if (isHttp) await changeAIAccess({ isHttpOn: true });
@@ -159,19 +170,27 @@ export const AddAIToolDialog = DialogManager.register(function AddAIToolDialog({
             onChange={setProfile}
           />
         </Labelled>
-        {isApp && profile === NEW && (
+        {asksWhere && (
+          <Labelled label="It saves notes to the notebook">
+            <Choice
+              id="ai-tool-notebook"
+              value={notebook}
+              options={[
+                { value: NEW, title: `A new one: ${clientName}` },
+                ...notebooks.map(({ id, title }) => ({ value: id, title }))
+              ]}
+              onChange={setNotebook}
+            />
+          </Labelled>
+        )}
+        {asksWhere && chosen && (
+          <Text variant="subBody">
+            This profile lets it save nowhere yet. Every tool that uses the
+            profile will be able to read and change the notes in this notebook.
+          </Text>
+        )}
+        {isNew && (
           <>
-            <Labelled label="It saves notes to the notebook">
-              <Choice
-                id="ai-tool-notebook"
-                value={notebook}
-                options={[
-                  { value: NEW, title: `A new one: ${clientName}` },
-                  ...notebooks.map(({ id, title }) => ({ value: id, title }))
-                ]}
-                onChange={setNotebook}
-              />
-            </Labelled>
             <Labelled label="It can read">
               <Choice
                 id="ai-tool-reads"
@@ -200,22 +219,20 @@ export const AddAIToolDialog = DialogManager.register(function AddAIToolDialog({
   );
 });
 
-/** What an app needs, in one step: a notebook to save to, and what it can read. */
-async function profileForApp(
-  name: string,
-  notebook: string,
-  everything: "none" | "read"
-) {
+/** Lets a profile save to a notebook, made with the app's name if there is none. */
+async function letSaveTo(profile: string, notebook: string, name: string) {
   const to = notebook || (await db.notebooks.add({ title: name }));
   if (!to) throw new Error("Couldn't make the notebook.");
   if (!notebook) {
     await notebookStore.refresh();
     await appStore.refreshNavItems();
   }
-  const profile = await addProfile(name, { everything, askFirst: false });
   await setRules(profile, [`notebook:${to}`], "write");
-  return profile;
 }
+
+const savesSomewhere = (profile: AccessProfile, notebooks: Notebook[]) =>
+  profile.everything === "write" ||
+  notebooks.some(({ id }) => profile.rules[`notebook:${id}`] === "write");
 
 const isEmpty = (profile?: { everything: string; rules: object }) =>
   !profile ||

@@ -100,6 +100,7 @@ test("an app has nothing of what AI tools have, and is told what it may do", asy
       { id: inside, title: "DA Assistant / Work" }
     ],
     notebook,
+    profile: "DA Assistant",
     notes: 0
   });
   expect(
@@ -242,12 +243,20 @@ test("where it may save is up to the profile", async () => {
   expect((await save({ notebook: other })).isError).toBe(true);
   expect((await save({ notebook: "Nope" })).isError).toBe(true);
   expect((await save({ notebook: "da assistant" })).isError).toBeFalsy();
-  expect((await save({}, profile({}))).text).toMatch("Nothing says where");
+  expect((await save({}, profile({}))).text).toMatch("not save to any");
   const two = profile({
     [`notebook:${notebook}`]: "write",
     [`notebook:${other}`]: "write"
   });
-  expect((await save({}, two)).text).toMatch("Nothing says where");
+  // of several, the one with its name
+  expect((await save({}, two)).data.notebooks).toEqual(["DA Assistant"]);
+  expect((await ask("connection", {}, two)).data.notebook).toBe(notebook);
+  await db.notebooks.add({ id: notebook, title: "Chats" });
+  expect((await ask("connection", {}, two)).data.notebook).toBeUndefined();
+  expect((await save({}, two)).text).toMatch("may save to several notebooks");
+  await db.notebooks.add({ id: other, title: "da assistant" });
+  expect((await save({}, two)).data.notebooks).toEqual(["da assistant"]);
+  await db.notebooks.add({ id: other, title: "Private" });
   expect((await save({ notebook: other }, two)).data.notebooks).toEqual([
     "Private"
   ]);

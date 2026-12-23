@@ -152,7 +152,7 @@ export class AppTools extends NoteTools {
   constructor(
     db: Database,
     profile: AccessProfile,
-    appName: string,
+    private readonly appName: string,
     protected readonly hooks: AppToolsHooks
   ) {
     super(db, profile, appName, hooks);
@@ -200,6 +200,8 @@ export class AppTools extends NoteTools {
       notebooks: notebooks.sort((a, b) => a.title.localeCompare(b.title)),
       /** Where a note goes that is saved without saying where. */
       notebook: usual?.id,
+      /** Its name in "AI access", for telling the user where to give more. */
+      profile: this.profile.name,
       notes: [...levels.values()].filter((level) => level !== "none").length
     };
     return { text: `${data.notes} notes can be read.`, data };
@@ -388,24 +390,37 @@ export class AppTools extends NoteTools {
       );
     if (!notebook && this.profile.everything !== "write")
       throw new Refusal(
-        `Nothing says where to save: in Notesnook, right-click one notebook and choose AI access, "${this.profile.name}", Can read and change.`
+        (await this.ownPlaces()).length
+          ? `"${this.appName}" may save to several notebooks here: choose one of them in its settings.`
+          : `"${this.appName}" may not save to any notebook yet. In Notesnook, right-click the one it is to save to and choose AI access, "${this.profile.name}", Can read and change.`
       );
     return notebook;
   }
 
-  /** The one notebook with a rule of its own to save to, if there is one. */
+  /**
+   * Where a note goes that is saved without saying where: the notebook the app may
+   * save to, or of several, the one with the app's name, made when it was added.
+   */
   private async usualNotebook() {
     if (this.profile.everything === "write") return;
+    const places = await this.ownPlaces();
+    const named = places.filter(({ title }) => same(title, this.appName));
+    if (places.length === 1) return places[0];
+    if (named.length === 1) return named[0];
+  }
+
+  /** The notebooks with a rule of their own that lets notes be saved to them. */
+  private async ownPlaces() {
     const ids = (Object.keys(this.profile.rules) as RuleKey[])
       .filter((key) => key.startsWith("notebook:"))
       .filter((key) => this.profile.rules[key] === "write")
       .map((key) => key.slice("notebook:".length));
-    const there = [];
+    const there: Notebook[] = [];
     for (const id of ids) {
       const notebook = await this.db.notebooks.notebook(id);
       if (notebook) there.push(notebook);
     }
-    return there.length === 1 ? there[0] : undefined;
+    return there;
   }
 
   private async pictures(given: unknown): Promise<Pictures> {
