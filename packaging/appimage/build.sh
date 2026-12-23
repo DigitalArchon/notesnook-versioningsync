@@ -126,6 +126,8 @@ npm run release
 mkdir "$W/headers"
 tar -xzf "/cache/electron-headers-$ELECTRON_VERSION.tar.gz" -C "$W/headers" --strip-components=1 --no-same-owner
 export npm_config_nodedir="$W/headers"
+# (V8's headers no longer compile with GCC, only with Clang, which Electron itself is built with)
+export CC=clang-15 CXX=clang++-15
 export CFLAGS="-ffile-prefix-map=$W=/build" CXXFLAGS="-ffile-prefix-map=$W=/build"
 npx --no-install electron-builder --dir --x64 --config=electron-builder.config.js \
     -c.electronDist=/cache/electron -p never
@@ -152,7 +154,8 @@ install -m 644 "$W/src/LICENSE" "$A/usr/share/doc/notesnook-da/LICENSE"
 . "$P/tor.sh"
 
 # Nothing in the image may name the folders it was built in, or hold an update feed.
-if named="$(grep -rlaF -e "$W/" -e /opt/node -e "$HOME" "$A")"; then
+# (Chromium's licences have web addresses with /work/ in them.)
+if named="$(grep -rlaF --exclude=LICENSES.chromium.html -e "$W/" -e /opt/node -e "$HOME" "$A")"; then
     echo "These name a build folder:" >&2; echo "$named" >&2
     exit 1
 fi

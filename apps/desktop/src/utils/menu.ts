@@ -107,7 +107,9 @@ function setupMenu() {
         new MenuItem({
           label: strings.copyLink(),
           click() {
-            clipboard.writeText(params.linkURL);
+            void Promise.resolve(clipboard.writeText(params.linkURL)).catch(
+              console.error
+            );
           }
         })
       );
@@ -116,7 +118,9 @@ function setupMenu() {
         new MenuItem({
           label: strings.copyLinkText(),
           click() {
-            clipboard.writeText(params.linkText);
+            void Promise.resolve(clipboard.writeText(params.linkText)).catch(
+              console.error
+            );
           }
         })
       );
@@ -148,7 +152,7 @@ function setupMenu() {
         new MenuItem({
           label: strings.paste(),
           role: "paste",
-          enabled: clipboard.readText("clipboard").length > 0,
+          enabled: params.editFlags.canPaste,
           accelerator: "CommandOrControl+V"
         })
       );
@@ -160,7 +164,7 @@ function setupMenu() {
               ? strings.pasteAndMatchStyle()
               : strings.pasteWithoutFormatting(),
           role: "pasteAndMatchStyle",
-          enabled: clipboard.readText("clipboard").length > 0,
+          enabled: params.editFlags.canPaste,
           accelerator:
             process.platform === "darwin"
               ? "Option+Shift+Command+V"

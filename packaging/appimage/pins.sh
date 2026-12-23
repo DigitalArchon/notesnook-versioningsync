@@ -20,11 +20,11 @@ YARN_SHA256="c17d3797fb9a9115bf375e31bfd30058cac6bc9c3b8807a3d8cb2094794b51ca"
 # Electron, and the headers the database driver is compiled against. The build stops if this isn't
 # the version in apps/desktop/package-lock.json. The zip's hash is the one in Electron's
 # SHASUMS256.txt and in its npm package (checksums.json).
-ELECTRON_VERSION="37.10.3"
+ELECTRON_VERSION="44.12.2"
 ELECTRON_URL="https://github.com/electron/electron/releases/download/v$ELECTRON_VERSION/electron-v$ELECTRON_VERSION-linux-x64.zip"
-ELECTRON_SHA256="c0b4edd6bd9858cda4cf7ab299e69a2d3ecd2e5fcca78507bc0851ba35614660"
+ELECTRON_SHA256="4cd0f3ae7a1c95dde0320681628023804f56beed5b7d109c586964e267dc9936"
 HEADERS_URL="https://artifacts.electronjs.org/headers/dist/v$ELECTRON_VERSION/node-v$ELECTRON_VERSION-headers.tar.gz"
-HEADERS_SHA256="3f34387a7a3c5d40afaa9968e0899dd5ad0a0ca9ef1d7ce198ea990bea85f2d4"
+HEADERS_SHA256="b2d1d714b1defae352954f1ff44c08384480686271a74268921ec480bb6f3b7f"
 
 # The two default themes. Upstream's build fetches them from the main branch, whatever that holds
 # on the day (packages/theme/scripts/prebuild.mjs); here they come from one commit.
