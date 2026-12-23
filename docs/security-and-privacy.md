@@ -52,7 +52,10 @@ In `~/.config/Notesnook DA`:
 - **versions,** in the same database. Those of a locked note are encrypted with the vault's password (see [The vault](#the-vault));
 - **the rules for AI tools,** and a log of what they read and changed, with the notes' titles. It is in the
   database too. A tool's key is kept only as a hash;
-- **for syncing through Tor,** the keys of this computer's address, and the encrypted packs it passes on.
+- **for syncing through Tor,** the keys of this computer's address, and the encrypted packs it passes on;
+- **debug logs** of the last seven days, not encrypted. They have what the app did, with the notes' IDs and times. An
+  error in them can have more: a file's name, the words of a search that failed, or the item it was about. They leave
+  your computer only if you send them to someone. You can clear them in Settings > Help and support.
 
 Backups are in `Documents/Notesnook DA/backups`, unless you choose another folder. They are encrypted only if you turn
 that on in Settings > Backup & export, for which you have to be signed in. An unencrypted backup can be read by anyone
@@ -121,3 +124,5 @@ AppImages, Ubuntu among them. The app then asks, and doesn't start without it un
 - It is based on Notesnook's own releases. A security fix there reaches this fork only with its next release, and a new
   release only once you download it.
 - Someone who can run programs as your user on your computer can get at what the app can.
+
+If you find something that isn't as this page says, please [report it privately](../SECURITY.md).
