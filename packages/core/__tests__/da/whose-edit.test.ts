@@ -486,3 +486,51 @@ test("different edits of the same moment survive on all computers", async () => 
     sent: 0
   });
 });
+
+test("edits of the same moment are there once each, however many computers got them", async () => {
+  const {
+    all: [a, b, c]
+  } = await computers(3);
+  await type(a, "0", "base", 10 * MINUTE);
+  const base = await send(a);
+  for (const each of [b, c]) await arrive(each, base);
+  await runAll(a, b, c);
+  await arrive(a, onPhone(base, "phone"));
+  for (const each of [b, c]) await arrive(each, onPhone(base, "tablet"));
+  await runAll(a, b, c);
+  await runAll(a, b, c);
+  for (const each of [a, b, c])
+    expect((await list(each)).sort()).toEqual([
+      "Trip: base",
+      "Trip: phone",
+      "Trip: tablet"
+    ]);
+});
+
+test("a received version stays one when two computers change the vault's password apart", async () => {
+  const { a, b } = await started();
+  await a.db.vault.create("password");
+  await a.db.vault.add(NOTE);
+  pass(10 * MINUTE);
+  const base = await send(a);
+  await arrive(b, base);
+  const vault = JSON.parse(JSON.stringify(await a.db.vaults.default()));
+  await receive(b, "vault" as any, vault);
+  await runAll(a, b);
+  const data = await b.db
+    .storage()
+    .encrypt({ password: "password" }, JSON.stringify(p("from the phone")));
+  const edit = onPhone(base, { data });
+  for (const each of [a, b]) await arrive(each, edit);
+  await runAll(a, b);
+  for (const each of [a, b]) {
+    pass(10 * MINUTE);
+    await each.db.vault.changePassword("password", "new");
+  }
+  for (let i = 0; i < 3; i++) await runAll(a, b);
+  // and one that each made as it changed the password
+  for (const each of [a, b]) {
+    expect(await received(each)).toHaveLength(1);
+    expect(await list(each)).toHaveLength(3);
+  }
+});

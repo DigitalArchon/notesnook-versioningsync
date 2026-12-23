@@ -286,3 +286,15 @@ test("a late phone title refreshes the panel and restore keeps the title in the 
   await b.db.noteHistory.restore(id, shown);
   expect((await b.db.notes.note(NOTE))?.title).toBe(shown.title);
 });
+
+test("a sync that is stopped midway doesn't count as done", async () => {
+  const {
+    all: [{ db }]
+  } = await computers(1);
+  const sync = db.syncer.sync;
+  vi.spyOn(sync.autoSync, "start").mockResolvedValue(undefined);
+  const start = vi.spyOn(sync, "start").mockResolvedValueOnce(undefined);
+  expect(await db.syncer.start({ type: "full" })).toBe(true);
+  start.mockImplementationOnce(() => sync.cancel());
+  expect(await db.syncer.start({ type: "full" })).toBe(false);
+});

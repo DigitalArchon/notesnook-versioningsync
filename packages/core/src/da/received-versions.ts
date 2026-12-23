@@ -25,8 +25,8 @@ import {
   SessionContentItem
 } from "../types.js";
 import { isCipher } from "../utils/crypto.js";
-import { makeSessionContentId } from "../utils/id.js";
-import { isOnlyAddedTo, parse } from "./version-text.js";
+import { makeId, makeSessionContentId } from "../utils/id.js";
+import { isOnlyAddedTo, parse, withoutBlockIds } from "./version-text.js";
 
 const RECEIVED = "_received-";
 /** As long as Notesnook's own editor goes on writing to one version. */
@@ -68,6 +68,18 @@ export const isSetAside = (sessionId: string) => SET_ASIDE.test(sessionId);
 export const receivedId = (noteId: string, date: number) =>
   `${noteId}${RECEIVED}${Math.floor(date / PERIOD) * PERIOD}`;
 
+/**
+ * For an edit another device made at the very same millisecond as the one that
+ * is the version of its five minutes: an ID between those of two such versions,
+ * from what is in it, and so the same on every computer.
+ */
+export function besideReceived({ noteId, date, title, data }: ReceivedVersion) {
+  const text = isCipher(data) ? data.cipher : withoutBlockIds(data);
+  const hash = makeId(JSON.stringify([date, title, text])).slice(0, 8);
+  const offset = 1 + (parseInt(hash, 16) % (PERIOD - 1));
+  return `${noteId}${RECEIVED}${Math.floor(date / PERIOD) * PERIOD + offset}`;
+}
+
 /** The first and last ID, neither included, of what is set aside for one. */
 export const setAsideFor = (id: string) => [`${id}-`, `${id}.`] as const;
 
@@ -88,8 +100,11 @@ export class Revisions {
     else delete this.all[id];
     this.changed = true;
   }
-  move(from: string, to: string) {
+  copy(from: string, to: string) {
     this.set(to, this.all[from]);
+  }
+  move(from: string, to: string) {
+    this.copy(from, to);
     this.set(from, undefined);
   }
   async save(db: Database) {

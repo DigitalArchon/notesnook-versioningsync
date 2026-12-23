@@ -105,8 +105,10 @@ export default class SyncManager {
     try {
       if (await checkSyncStatus(this.db.eventManager, SYNC_CHECK_IDS.autoSync))
         await this.sync.autoSync.start();
+      // DA fork: one that was stopped midway didn't sync everything
+      const { stops } = this.sync;
       await this.sync.start(options);
-      return true;
+      return stops === this.sync.stops;
     } catch (e) {
       const isHubException = (e as Error).message.includes("HubException:");
       if (isHubException) {
@@ -161,6 +163,10 @@ export class Sync {
   private uncachedAttachments: DownloadableFile[] = [];
   private receivedHistory;
   private cancelled = 0;
+  /** How often sync has been stopped. */
+  get stops() {
+    return this.cancelled;
+  }
 
   constructor(private readonly db: Database) {
     this.receivedHistory = new ReceivedHistory(db);

@@ -25,7 +25,7 @@ import { logger } from "../logger.js";
 import { ContentType, HistorySession, SessionContentItem } from "../types.js";
 import { isCipher } from "../utils/crypto.js";
 import { sameData } from "./version-text.js";
-import { getId, makeSessionContentId } from "../utils/id.js";
+import { makeSessionContentId } from "../utils/id.js";
 import {
   Compared,
   dropCovered,
@@ -51,6 +51,7 @@ import {
 } from "./history-pack.js";
 import {
   Revisions,
+  besideReceived,
   findReceived,
   isReceivedSession,
   isSetAside,
@@ -516,15 +517,26 @@ export class HistorySync {
               const here = await readReceived(tx, existing);
               if (!here || isOwn || publishers(id).some((o) => o <= device))
                 continue;
-              const distinct = !sameData(here.data, version.data);
+              // each computer encrypted it again, for a new vault password
+              const isSameEdit =
+                revision > 0 && isCipher(here.data) && isCipher(version.data);
+              const distinct =
+                !isSameEdit && !sameData(here.data, version.data);
               if (!distinct && here.title === title) continue;
-              // A date identifies a window, not a unique edit. Keep the
-              // displaced snapshot as a normal version, so it travels too.
+              // Two devices made an edit at the very same moment: the one
+              // replaced becomes a version beside it, with an ID that is the
+              // same on every computer that does this.
               if (distinct) {
-                await writeReceived(tx, `${noteId}_${getId()}`, here);
+                const beside = besideReceived(here);
+                await writeReceived(tx, beside, here);
+                revisions.copy(existing, beside);
                 count++;
               }
-              await writeReceived(tx, existing, version);
+              await writeReceived(
+                tx,
+                existing,
+                isSameEdit ? { ...here, title } : version
+              );
               if (existing === id) count++;
               continue;
             }
