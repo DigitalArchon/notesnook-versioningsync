@@ -33,6 +33,7 @@ import { setupCheckout } from "./utils/checkout";
 import { configureAutoUpdater } from "./utils/autoupdater";
 import { saveBeforeClosing, saveBeforeQuitting } from "./da/closing";
 import { IS_DA_FORK, SPELLCHECK_DICTIONARIES_URL } from "./da/fork";
+import { refuseNewerNotes } from "./da/older-version";
 import { applyMCPSettings } from "./da/mcp";
 import { mcpSettings } from "./da/mcp/store";
 import { getBackgroundColor, getTheme, setTheme } from "./utils/theme";
@@ -244,6 +245,8 @@ async function createWindow() {
 }
 
 app.once("ready", async () => {
+  // DA fork: before anything reads what a newer version has stored
+  if (await refuseNewerNotes()) return;
   console.info("App ready. Opening window.");
 
   await initLocale();

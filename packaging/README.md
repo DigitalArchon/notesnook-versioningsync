@@ -20,6 +20,7 @@ This is a beta, and it works with your real notes once you sign in.
   your phone and other computers are counted with the rest, and the oldest go first.
 - **It doesn't update itself, or tell you of a new version.** To hear of new ones, choose Watch > Custom >
   Releases on this repository's page on GitHub. To update, replace the AppImage. Your notes and settings stay.
+  An older version than the one you last used may refuse to open your notes. It then changes nothing.
 
 ## Checking a release
 
