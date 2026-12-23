@@ -216,6 +216,8 @@ const WAITING: Record<string, string> = {
  * can close, or the vault lock, before that.
  */
 export const aboutToSave = new Set<string>();
+/** DA fork: the notes that new sessions have become: their tabs may be gone. */
+const createdBy = new Map<string, string>();
 
 class EditorStore extends BaseStore<EditorStore> {
   tabs: TabItem[] = [];
@@ -1019,15 +1021,19 @@ class EditorStore extends BaseStore<EditorStore> {
       if (!isContentUnsaved) this.setSaveState(id, 0);
       try {
         // Get session again as it might have changed to default.
+        // DA fork: or its tab was closed, which is no reason to lose the text
         const currentSession =
           session.type === "new"
-            ? this.getSession(id, ["new", "default"])
+            ? this.getSession(id, ["new", "default"]) ||
+              (partial.content && session)
             : session;
 
         if (!currentSession) return;
         const sessionId = getSessionId(currentSession);
         let noteId =
-          "note" in currentSession ? currentSession.note.id : partial.note?.id;
+          "note" in currentSession
+            ? currentSession.note.id
+            : partial.note?.id || createdBy.get(id);
 
         if (isLockedSession(currentSession) && partial.content) {
           if (!noteId) return;
@@ -1064,6 +1070,7 @@ class EditorStore extends BaseStore<EditorStore> {
         if (!note) throw new Error("Note not saved.");
 
         if (currentSession.type === "new") {
+          createdBy.set(id, note.id);
           const context = useNoteStore.getState().context;
           await addNotebook(note, context);
           await addTag(note, context);
@@ -1081,7 +1088,8 @@ class EditorStore extends BaseStore<EditorStore> {
         if (shouldRefreshNotes) useNoteStore.getState().refresh();
 
         if (currentSession.type === "new") {
-          await this.openSession(note, { force: true });
+          if (this.getSession(id))
+            await this.openSession(note, { force: true });
         } else {
           // update any conflicted session that has the same content opened
           if (partial.content) {
@@ -1154,10 +1162,17 @@ class EditorStore extends BaseStore<EditorStore> {
     });
   };
 
-  saveSessionContentIfNotSaved = (sessionId: string) => {
-    const session = this.getSession(sessionId, ["default"]);
-    const isAboutToSave = !!session && aboutToSave.delete(sessionId);
-    if (isAboutToSave || session?.saveState === SaveState.NotSaved) {
+  saveSessionContentIfNotSaved = (sessionId: string, isClosing = false) => {
+    const session = this.getSession(
+      sessionId,
+      isClosing ? ["default", "new"] : ["default"]
+    );
+    if (!session) return;
+    const isAboutToSave = aboutToSave.delete(sessionId);
+    if (
+      isAboutToSave ||
+      (session.type === "default" && session.saveState === SaveState.NotSaved)
+    ) {
       const editor = useEditorManager.getState().getEditor(sessionId);
       const content = editor?.editor?.getContent();
       this.saveSession(
@@ -1223,7 +1238,7 @@ class EditorStore extends BaseStore<EditorStore> {
           continue;
         }
 
-        this.saveSessionContentIfNotSaved(tab.sessionId);
+        this.saveSessionContentIfNotSaved(tab.sessionId, true);
 
         db.fs().cancel(tab.sessionId).catch(console.error);
         if (state.history.includes(tab.id))

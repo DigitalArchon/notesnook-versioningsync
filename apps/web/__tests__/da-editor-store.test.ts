@@ -22,7 +22,12 @@ import { beforeEach, expect, test, vi } from "vitest";
 const fake = vi.hoisted(() => ({
   /** Saving waits for this. */
   writing: undefined as Promise<void> | undefined,
-  saved: [] as { title?: string; pinned?: boolean; text?: string }[],
+  saved: [] as {
+    id?: string;
+    title?: string;
+    pinned?: boolean;
+    text?: string;
+  }[],
   note: { id: "note", contentId: "content", title: "Title", type: "note" },
   events: new Map<string, () => void>(),
   /** What was typed when the vault was locked. */
@@ -38,9 +43,9 @@ vi.mock("../src/common/db", () => {
         removeItem: (key: string) => void items.delete(key)
       }),
       notes: {
-        add: async ({ title, pinned, content }: any) => {
+        add: async ({ id, title, pinned, content }: any) => {
           await fake.writing;
-          fake.saved.push({ title, pinned, text: content?.data });
+          fake.saved.push({ id, title, pinned, text: content?.data });
           return fake.note.id;
         },
         note: async () => fake.note
@@ -187,6 +192,45 @@ test("what was typed a moment before the vault locks is kept", async () => {
 
 test("nothing is saved when nothing was typed", async () => {
   const { store, tabId } = openNote(false, SaveState.Saved);
+  store.closeTabs(tabId);
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  expect(fake.saved).toEqual([]);
+});
+
+/** A tab with a note that isn't in the database yet. */
+function openNewNote() {
+  const store = useEditorStore.getState();
+  const tabId = store.addTab();
+  const id = store.tabs
+    .concat(useEditorStore.getState().tabs)
+    .find((tab) => tab.id === tabId)!.sessionId;
+  return { store, tabId, id };
+}
+
+test("the text of a new note is saved when its tab closes at once, as one note", async () => {
+  const { store, tabId, id } = openNewNote();
+  expect(store.getSession(id)?.type).toBe("new");
+  let written = () => {};
+  fake.writing = new Promise((resolve) => (written = resolve));
+  // the first save is still going on as more is typed and the tab closes
+  const saving = store.saveSessionContent(id, false, {
+    type: "tiptap",
+    data: "typ"
+  });
+  await new Promise((resolve) => setTimeout(resolve));
+  aboutToSave.add(id);
+  store.closeTabs(tabId);
+  written();
+  await saving;
+  await vi.waitFor(() => expect(fake.saved).toHaveLength(2));
+  expect(fake.saved).toMatchObject([
+    { id: undefined, text: "typ" },
+    { id: fake.note.id, text: "typed" }
+  ]);
+});
+
+test("closing the tab of a new note that is empty saves nothing", async () => {
+  const { store, tabId } = openNewNote();
   store.closeTabs(tabId);
   await new Promise((resolve) => setTimeout(resolve, 20));
   expect(fake.saved).toEqual([]);
