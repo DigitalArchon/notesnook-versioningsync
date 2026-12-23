@@ -36,6 +36,7 @@ import { EV, EVENTS } from "@notesnook/core";
 import { useEffect, useState } from "react";
 import { isAuthRoute } from "./navigation/auth-routes";
 import { strings } from "@notesnook/intl";
+import { KeyringWait } from "./da/keyring-wait";
 
 export async function startApp(children?: React.ReactNode) {
   const rootElement = document.getElementById("root");
@@ -74,6 +75,7 @@ export async function startApp(children?: React.ReactNode) {
                   persistence={persistence}
                 />
               </AppLock>
+              <KeyringWait />
               {children}
             </BaseThemeProvider>
           </GlobalErrorHandler>

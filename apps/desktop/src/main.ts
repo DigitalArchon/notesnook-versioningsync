@@ -33,6 +33,7 @@ import { setupCheckout } from "./utils/checkout";
 import { configureAutoUpdater } from "./utils/autoupdater";
 import { saveBeforeClosing, saveBeforeQuitting } from "./da/closing";
 import { IS_DA_FORK, SPELLCHECK_DICTIONARIES_URL } from "./da/fork";
+import { prepareKeyring } from "./da/keyring";
 import { sendNoReports } from "./da/no-reports";
 import { refuseNewerNotes } from "./da/older-version";
 import { applyMCPSettings } from "./da/mcp";
@@ -250,6 +251,7 @@ async function createWindow() {
 app.once("ready", async () => {
   // DA fork: before anything reads what a newer version has stored
   if (await refuseNewerNotes()) return;
+  prepareKeyring();
   console.info("App ready. Opening window.");
 
   await initLocale();

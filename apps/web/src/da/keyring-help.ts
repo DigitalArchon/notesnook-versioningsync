@@ -29,7 +29,7 @@ export function keyringHelp(deleteDatabase: () => Promise<void>) {
     explanation:
       "Your notes on this computer are encrypted, and your system's keyring (such as KDE Wallet or GNOME Keyring) keeps the key. It couldn't be read: the keyring is locked, its question was cancelled, or this is another kind of desktop session than the one you used before. Your notes are still there.",
     action:
-      "Unlock the keyring, or log out and log in with your password, which mostly unlocks it. Then start the app again. If your system asks for the keyring's password at the start, enter it.",
+      "Unlock the keyring, or log out and log in with your password, which mostly unlocks it. Then start the app again. If your system asks for the keyring's password at the start, enter it. If it isn't locked, another program may be keeping it busy, such as a password manager or a remote desktop: close that first.",
     label: "Start again",
     fix: async () => {
       await desktop?.integration.restart.query();

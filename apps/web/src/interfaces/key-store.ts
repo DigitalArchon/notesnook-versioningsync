@@ -24,6 +24,7 @@ import { SecurityKeyConfig } from "../utils/webauthn";
 import BaseStore, { GetState, SetState } from "../stores";
 import createStore from "../common/store";
 import { strings } from "@notesnook/intl";
+import { fromKeyring } from "../da/keyring-wait";
 
 // Key chain credentials:
 /**
@@ -432,11 +433,13 @@ class KeyStore extends BaseStore<KeyStore> {
     if (
       desktop &&
       !wrappingKey &&
-      (await desktop.safeStorage.isEncryptionAvailable.query())
+      (await fromKeyring(desktop.safeStorage.isEncryptionAvailable.query()))
     ) {
       const decrypted = Buffer.from(
-        await desktop.safeStorage.decryptString.query(
-          Buffer.from(wrappedKey).toString("base64")
+        await fromKeyring(
+          desktop.safeStorage.decryptString.query(
+            Buffer.from(wrappedKey).toString("base64")
+          )
         ),
         "base64"
       );
@@ -468,13 +471,15 @@ class KeyStore extends BaseStore<KeyStore> {
     if (
       IS_DESKTOP_APP &&
       desktop &&
-      (await desktop.safeStorage.isEncryptionAvailable.query())
+      (await fromKeyring(desktop.safeStorage.isEncryptionAvailable.query()))
     ) {
       const encrypted = Buffer.from(
-        await desktop.safeStorage.encryptString.query(
-          Buffer.from(
-            await window.crypto.subtle.exportKey("raw", key)
-          ).toString("base64")
+        await fromKeyring(
+          desktop.safeStorage.encryptString.query(
+            Buffer.from(
+              await window.crypto.subtle.exportKey("raw", key)
+            ).toString("base64")
+          )
         ),
         "base64"
       );

@@ -38,3 +38,6 @@ export const DISPLAY_NAME = "DA Notesnook Unofficial";
  */
 export const SPELLCHECK_DICTIONARIES_URL =
   "https://dictionaries.notesnook.com/";
+
+/** Starts the program as what asks the keyring (see keyring.ts), not as the app. */
+export const KEYRING_ONLY = "--da-keyring";

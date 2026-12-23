@@ -16,29 +16,26 @@ GNU General Public License for more details.
 You should have received a copy of the GNU General Public License
 along with this program.  If not, see <http://www.gnu.org/licenses/>.
 */
-import { safeStorage } from "electron";
 import { initTRPC } from "@trpc/server";
 import { z } from "zod";
+import { decrypt, encrypt, hasKeyring } from "../da/keyring";
 
 const t = initTRPC.create();
 
 export const safeStorageRouter = t.router({
-  isEncryptionAvailable: t.procedure.query(() => {
-    return (
-      !process.env.PORTABLE_EXECUTABLE_DIR &&
-      safeStorage.isEncryptionAvailable()
-    );
+  isEncryptionAvailable: t.procedure.query(async () => {
+    return !process.env.PORTABLE_EXECUTABLE_DIR && (await hasKeyring());
   }),
   /**
    * Takes a string and returns an encrypted base64 string
    */
   encryptString: t.procedure.input(z.string()).query(({ input }) => {
-    return safeStorage.encryptString(input).toString("base64");
+    return encrypt(input);
   }),
   /**
    * Takes an encrypted base64 string and returns a string
    */
   decryptString: t.procedure.input(z.string()).query(({ input }) => {
-    return safeStorage.decryptString(Buffer.from(input, "base64"));
+    return decrypt(input);
   })
 });
