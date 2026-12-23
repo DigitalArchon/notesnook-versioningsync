@@ -215,6 +215,13 @@ export async function allSetAside(db: Database, id: string) {
     .execute();
 }
 
+/** Whether a version has all of an earlier one, as when someone went on typing. */
+export const isPartOf = (earlier: ReceivedVersion, version: ReceivedVersion) =>
+  earlier.title === version.title &&
+  !isCipher(earlier.data) &&
+  !isCipher(version.data) &&
+  isOnlyAddedTo(earlier.data, version.data);
+
 /**
  * Of too many, first goes one that the next has all of, as when someone goes on
  * typing; and of those, the one with the least time to the next.
@@ -242,13 +249,7 @@ async function thin(tx: Database, revisions: Revisions, id: string) {
       return {
         id: ids[i],
         time: (next?.date || 0) - (version?.date || 0),
-        isInNext:
-          !version ||
-          (!!next &&
-            version.title === next.title &&
-            !isCipher(version.data) &&
-            !isCipher(next.data) &&
-            isOnlyAddedTo(version.data, next.data))
+        isInNext: !version || (!!next && isPartOf(version, next))
       };
     });
     const inNext = choices.filter((choice) => choice.isInNext);

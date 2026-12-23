@@ -71,12 +71,12 @@ export async function recordedHistoryDeletions(db: Database) {
 async function record(
   db: Database,
   device: string,
-  { noteIds, sessionId, date }: HistoryDeleted,
+  { noteIds, sessionId, until, dates }: HistoryDeleted,
   at: number
 ) {
   if (!(await db.user.getUser())) return;
   const markers: Marker[] = sessionId
-    ? [{ version: globalVersionId(sessionId, device), date, at }]
+    ? [{ version: globalVersionId(sessionId, device), until, dates, at }]
     : (noteIds || []).map((noteId) => ({ noteId, at }));
   await db.transaction(async (tx) => {
     const recorded = (await tx.kv().read("daHistoryDeletions")) || [];

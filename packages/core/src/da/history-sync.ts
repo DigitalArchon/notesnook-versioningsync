@@ -25,7 +25,12 @@ import { logger } from "../logger.js";
 import { ContentType, HistorySession, SessionContentItem } from "../types.js";
 import { isCipher } from "../utils/crypto.js";
 import { makeSessionContentId } from "../utils/id.js";
-import { Compared, dropCovered, isCovered } from "./covered-versions.js";
+import {
+  Compared,
+  dropCovered,
+  isCovered,
+  takeBack
+} from "./covered-versions.js";
 import {
   recordHistoryDeletions,
   recordedHistoryDeletions
@@ -598,7 +603,7 @@ export class HistorySync {
                 "withdraw" in m
                   ? eb("noteId", "==", m.withdraw)
                   : m.version
-                  ? isVersion(eb, this.rowId(m.version), m.date)
+                  ? isVersion(eb, this.rowId(m.version), m)
                   : eb.and([
                       eb("noteId", "==", m.noteId || ""),
                       eb("dateModified", "<=", m.at)
@@ -637,6 +642,9 @@ export class HistorySync {
           );
           await tx.noteHistory.collection.delete(rows.map((row) => row.id));
         }
+        // an edit of the same five minutes that nobody has deleted
+        for (const { id } of doomed)
+          if (isReceivedSession(id) && !isSetAside(id)) await takeBack(tx, id);
         if (this.stopped) throw this.cancelled;
         return doomed.length;
       });
@@ -953,7 +961,7 @@ async function lockedNotes(db: Database, ids: string[]) {
 const isVersion = (
   eb: ExpressionBuilder<DatabaseSchema, "notehistory">,
   id: string,
-  until = Infinity
+  { until, dates }: Marker
 ) => {
   const [after, before] = setAsideFor(id);
   return eb.and([
@@ -963,7 +971,8 @@ const isVersion = (
           eb.and([eb("id", ">", after), eb("id", "<", before)])
         ])
       : eb("id", "==", id),
-    ...(until < Infinity ? [eb("dateModified", "<=", until)] : [])
+    ...(until ? [eb("dateModified", "<=", until)] : []),
+    ...(dates ? [eb("dateModified", "in", dates)] : [])
   ]);
 };
 
@@ -973,21 +982,31 @@ const withoutDevice = (id: string) => id.replace(/_from-[a-z0-9]+-/, "_");
 const signature = (markers: Marker[], access: { clock: number }[]) =>
   [
     markers.length,
-    markers.reduce((sum, m) => sum + m.at + (m.date || 0), 0),
+    markers.reduce(
+      (sum, { at, until = 0, dates = [] }) =>
+        [at, until, ...dates].reduce((a, b) => (a + b) % 1e15, sum),
+      0
+    ),
     access.length,
     access.reduce((sum, record) => sum + record.clock, 0)
   ].join("/");
 
 function deletions(markers: Marker[]) {
-  const versions = new Map<string, number>();
+  const versions = new Map<string, Marker>();
   const notes = new Map<string, number>();
-  for (const { noteId, version, date, at } of markers) {
-    if (version) versions.set(version, date ?? Infinity);
+  for (const marker of markers) {
+    const { noteId, version, at } = marker;
+    if (version) versions.set(version, marker);
     if (noteId) notes.set(noteId, Math.max(at, notes.get(noteId) || 0));
   }
-  return (id: string, noteId: string, dateModified: number) =>
-    (versions.get(id) || 0) >= dateModified ||
-    (notes.get(noteId) || 0) >= dateModified;
+  return (id: string, noteId: string, dateModified: number) => {
+    if ((notes.get(noteId) || 0) >= dateModified) return true;
+    const marker = versions.get(id);
+    if (!marker) return false;
+    const { until, dates } = marker;
+    if (dates) return dates.includes(dateModified);
+    return !until || dateModified <= until;
+  };
 }
 
 /** Adds what is new: for a note, only its latest marker matters. */
@@ -1002,10 +1021,13 @@ function addMarkers(to: Marker[], from: Marker[]) {
       continue;
     }
     known.at = Math.max(known.at, marker.at);
-    // one without a date is for all states
-    if (known.date === undefined || marker.date === undefined)
-      delete known.date;
-    else known.date = Math.max(known.date, marker.date);
+    // one that has none of these is for all states
+    if (known.until && marker.until)
+      known.until = Math.max(known.until, marker.until);
+    else delete known.until;
+    if (known.dates && marker.dates)
+      known.dates = [...new Set([...known.dates, ...marker.dates])];
+    else delete known.dates;
   }
 }
 

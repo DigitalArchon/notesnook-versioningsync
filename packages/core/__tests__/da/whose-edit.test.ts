@@ -215,15 +215,52 @@ test("what is set aside is neither counted nor sent, and goes after a week", asy
   expect(await allRows(b)).toHaveLength(2);
 });
 
-test("what is set aside goes when its version is deleted, here or elsewhere", async () => {
-  for (const where of ["here", "elsewhere"]) {
-    const { a, b } = await setAside();
+test.each(["here", "elsewhere"])(
+  "what is set aside goes when a version that has all of it is deleted %s",
+  async (where) => {
+    const { a, b, base } = await started();
+    await arrive(b, onPhone(base, "one"));
     await runAll(a, b);
+    pass(MINUTE);
+    const two = onPhone(base, "one two");
+    for (const each of where === "here" ? [b] : [a, b]) await arrive(each, two);
+    expect(await allRows(b)).toHaveLength(3);
     const on = where === "here" ? b : a;
     await on.db.noteHistory.remove((await received(on))[0]);
     await runAll(a, b);
-    expect(await allRows(b)).toHaveLength(1);
+    await runAll(a, b);
+    for (const each of [a, b]) expect(await allRows(each)).toHaveLength(1);
   }
+);
+
+test("another text set aside is shown once the version it was set aside for is deleted", async () => {
+  const { a, b } = await setAside();
+  await b.db.noteHistory.remove((await received(b))[0]);
+  expect(await texts(b, NOTE)).toEqual(["base", "one"]);
+  await runAll(a, b);
+  for (const each of [a, b])
+    expect(await texts(each, NOTE)).toEqual(["base", "one"]);
+  // and can be deleted too
+  await a.db.noteHistory.remove((await received(a))[0]);
+  await runAll(a, b);
+  for (const each of [a, b]) expect(await allRows(each)).toHaveLength(1);
+});
+
+test("deleting one text of five minutes leaves another there that wasn't shown", async () => {
+  const { a, b, base } = await started();
+  const phone = onPhone(base, "phone");
+  for (const each of [a, b]) await arrive(each, phone);
+  await runAll(a, b);
+  pass(SECOND);
+  // shown on b, and what the phone wrote set aside, until a's version comes
+  await type(a, "1", "laptop", SECOND);
+  await arrive(b, await send(a));
+  expect(await texts(b, NOTE)).toEqual(["base", "laptop"]);
+  await b.db.noteHistory.remove((await received(b))[0]);
+  await runAll(b, a);
+  await runAll(a, b);
+  for (const each of [a, b])
+    expect(await texts(each, NOTE)).toEqual(["base", "phone", "laptop"]);
 });
 
 test("what is set aside of a note locked elsewhere is readable no more", async () => {

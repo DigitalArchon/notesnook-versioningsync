@@ -32,10 +32,9 @@ import { sql } from "@streetwriters/kysely";
 import { ICollection } from "./collection.js";
 import { SessionContent } from "./session-content.js";
 import { publishHistoryDeleted } from "../da/history-events.js";
+import { removeReceived } from "../da/covered-versions.js";
 import {
   SET_ASIDE_LIKE,
-  allSetAside,
-  deleteReceived,
   isReceivedSession,
   tidySetAside
 } from "../da/received-versions.js";
@@ -211,10 +210,17 @@ export class NoteHistory implements ICollection {
   async remove(sessionId: string) {
     const session = await this.collection.get(sessionId);
     if (!session || isDeleted(session)) return;
+    if (isReceivedSession(sessionId)) {
+      const dates = await this.db.transaction((tx) =>
+        removeReceived(tx, sessionId)
+      );
+      await publishHistoryDeleted(this.db, { sessionId, dates });
+      return;
+    }
     await this._remove(session);
     await publishHistoryDeleted(this.db, {
       sessionId,
-      date: session.dateModified
+      until: session.dateModified
     });
   }
 
@@ -247,9 +253,6 @@ export class NoteHistory implements ICollection {
     await this.db.transaction(async (tx) => {
       await tx.noteHistory.collection.delete([session.id]);
       await tx.noteHistory.sessionContent.remove(session.sessionContentId);
-      if (isReceivedSession(session.id))
-        for (const { id } of await allSetAside(tx, session.id))
-          await deleteReceived(tx, id);
     });
   }
 

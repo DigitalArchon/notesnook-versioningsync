@@ -25,6 +25,7 @@ import {
   Revisions,
   allSetAside,
   deleteReceived,
+  isPartOf,
   isReceivedSession,
   isSetAside,
   moveReceived,
@@ -114,8 +115,29 @@ export async function dropCovered(
   return dropped;
 }
 
+/**
+ * Deletes a received version for the user, and what is set aside for it as far
+ * as the version has all of it. Something else the user hasn't seen, so it
+ * takes the version's place. Returns the dates of the deleted ones, by which
+ * the other computers know them.
+ */
+export async function removeReceived(tx: Database, id: string) {
+  const version = await readReceived(tx, id);
+  await deleteReceived(tx, id);
+  if (!version || isSetAside(id)) return [];
+  const dates = [version.date];
+  for (const aside of await allSetAside(tx, id)) {
+    const earlier = await readReceived(tx, aside.id);
+    if (!earlier || !isPartOf(earlier, version)) continue;
+    await deleteReceived(tx, aside.id);
+    dates.push(earlier.date);
+  }
+  await takeBack(tx, id);
+  return dates;
+}
+
 /** Of what was set aside for a version now gone, the latest that stands alone. */
-async function takeBack(tx: Database, id: string) {
+export async function takeBack(tx: Database, id: string) {
   const revisions = await Revisions.load(tx);
   for (const aside of (await allSetAside(tx, id)).reverse()) {
     const version = await readReceived(tx, aside.id);

@@ -25,8 +25,10 @@ export const HISTORY_DELETED = "da:historyDeleted";
 export type HistoryDeleted = {
   noteIds?: string[];
   sessionId?: string;
-  /** Of the version as it was then: it can have a later state elsewhere. */
-  date?: number;
+  /** Of a version in an editor: it can have been typed on elsewhere since. */
+  until?: number;
+  /** Of a received one: the edits of its five minutes that were deleted. */
+  dates?: number[];
 };
 
 /**
@@ -44,7 +46,7 @@ export async function publishHistoryDeleted(
   const shared = ids.filter((id) => !local.has(id));
   if (!shared.length) return;
   const event: HistoryDeleted = deleted.sessionId
-    ? { sessionId: deleted.sessionId, date: deleted.date }
+    ? { ...deleted, noteIds: undefined }
     : { noteIds: shared };
   db.eventManager.publish(HISTORY_DELETED, event);
 }
