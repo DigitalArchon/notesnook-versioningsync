@@ -33,6 +33,7 @@ import { ICollection } from "./collection.js";
 import { SessionContent } from "./session-content.js";
 import { publishHistoryDeleted } from "../da/history-events.js";
 import { removeReceived } from "../da/covered-versions.js";
+import { tidyLockedNotes } from "../da/locked-notes.js";
 import {
   SET_ASIDE_LIKE,
   isReceivedSession,
@@ -168,6 +169,7 @@ export class NoteHistory implements ICollection {
 
   async cleanup() {
     await this.db.transaction(async (tx) => {
+      await tidyLockedNotes(tx);
       await tidySetAside(tx);
       await tidySaves(tx);
     });

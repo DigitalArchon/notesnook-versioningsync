@@ -49,19 +49,35 @@ In `~/.config/Notesnook DA`:
 - **your notes,** in an encrypted database. Its key is kept in your desktop's keyring, such as KDE Wallet or GNOME
   Keyring. While that is locked, the app can't open your notes, and says so. Without a keyring, only an app lock
   (Settings > App lock) keeps them from someone who can read your files;
-- **versions,** in the same database. Those of a locked note are encrypted with the vault's password. When you lock a
-  note, its readable versions are removed; with "Fuller version history" on, also when it was locked on another
-  device;
+- **versions,** in the same database. Those of a locked note are encrypted with the vault's password (see [The vault](#the-vault));
 - **the rules for AI tools,** and a log of what they read and changed, with the notes' titles. It is in the
   database too. A tool's key is kept only as a hash;
 - **for syncing through Tor,** the keys of this computer's address, and the encrypted packs it passes on.
 
 Backups are in `Documents/Notesnook DA/backups`, unless you choose another folder. They are encrypted only if you turn
 that on in Settings > Backup & export, for which you have to be signed in. An unencrypted backup can be read by anyone
-who has the file. Notes in the vault stay locked in it.
+who has the file. Notes in the vault stay locked in it, but the files attached to them don't.
 
 An edit of a locked note that is waiting for the vault to be unlocked is only in memory. The app asks before it closes
 with one, unless its app lock is on at that moment.
+
+## The vault
+
+It is Notesnook's own, and your phone opens the same notes with the same password. So how it encrypts can't be changed
+here, and these are its limits:
+
+- **It locks what is written in a note.** The title, tags, notebooks and reminders, and the names of attached files, can
+  be read by anyone who has the app open.
+- **Attached files are encrypted with your account's key, not the vault's.** This app asks for the vault's password
+  before it shows or saves one that is only in locked notes. Notesnook's own apps may not, and the backups above have
+  those files too.
+- **Choose a long password.** Someone with a copy of your notes can try passwords quickly, so a short or common one
+  can be guessed. Use 16 characters or more, such as five random words. The same goes for your account's password.
+- **Old versions follow the note.** Locking a note removes its readable versions, also here when you lock it on another
+  device. Changing the vault's password on this computer gives its old versions the new one. Those on your other
+  computers keep the old password, unless version history is synced between them.
+- **While the vault is open,** its password is in the app's memory, until it locks after the time you set
+  (Settings > Vault).
 
 ## Version history between your computers
 
@@ -77,8 +93,8 @@ Off until you turn it on. It needs your Notesnook account, but nothing of it goe
 - **A computer you lose:** remove it from the list, and sign it out of Notesnook too. One of your computers that hasn't
   been on since still syncs with it until it hears of the removal, but without the account the packs can't be read.
 - A note with *Sync off* isn't part of it.
-- Versions of a locked note keep the vault password they were made with. With "Fuller version history" on, changing the
-  vault's password on this computer gives them the new one, and history sync passes that on.
+- When you change the vault's password, the versions of locked notes get the new one here, and history sync passes that
+  on.
 
 ## AI tools
 

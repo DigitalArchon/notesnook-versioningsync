@@ -26,8 +26,8 @@ import {
   Note,
   isDeleted
 } from "../types.js";
-import { isCipher } from "../utils/crypto.js";
 import { makeSessionContentId } from "../utils/id.js";
+import { clearVersions } from "./locked-notes.js";
 import { isCovered } from "./covered-versions.js";
 import {
   Revisions,
@@ -60,9 +60,9 @@ export const isBeingReceived = (db: Database, noteId: string) =>
  * version for each five minutes of it, as in Notesnook's own editor: more would
  * soon push all older ones over the plan's limit (see received-versions).
  *
- * It also makes history follow a note that is locked or permanently deleted on
- * another device (upstream clears history only on the device that did it), and
- * keeps versions of locked notes readable after a change of vault password.
+ * Whether it is on or not, history follows a note that is locked or permanently
+ * deleted on another device: its readable versions go here too. Upstream clears
+ * history only on the device that did it.
  *
  * Versions are ordinary rows of upstream's history tables, localOnly as all of
  * them are: none is ever sent to Notesnook's server, and the plan's limit on
@@ -96,7 +96,6 @@ export class ReceivedHistory {
     localItems: Record<string, MaybeDeletedItem<Item> | undefined>,
     merged: (MaybeDeletedItem<Item> | undefined)[]
   ) {
-    if (!this.enabled) return;
     const locked = new Set<string>();
     const deleted = new Set<string>();
     const applied = new Map(merged.map((item) => [item?.id, item]));
@@ -224,7 +223,6 @@ export class ReceivedHistory {
     const { titles, kept } = this;
     this.titles = new Map();
     this.kept = new Map();
-    if (!this.enabled) return;
     const noted = await this.db.kv().read("daHistoryToClear");
     if (!titles.size && !noted) return;
     const toClear = new Set(noted?.deleted);
@@ -238,17 +236,7 @@ export class ReceivedHistory {
           if (note?.localOnly || (toClear.has(id) && note)) return;
           // unlocked since, if the app ended in between
           if (note && !(await tx.content.findByNoteId(id))?.locked) return;
-          const rows = await tx.noteHistory.all(id).items();
-          for (const row of rows) {
-            if (!toClear.has(id)) {
-              const content = await tx.noteHistory.sessionContent.get(
-                row.sessionContentId
-              );
-              if (content && isCipher(content.data)) continue;
-            }
-            await tx.noteHistory.collection.delete([row.id]);
-            await tx.noteHistory.sessionContent.remove(row.sessionContentId);
-          }
+          await clearVersions(tx, id, toClear.has(id) ? "all" : "readable");
         });
       }
       if (noted) await this.db.kv().delete("daHistoryToClear");

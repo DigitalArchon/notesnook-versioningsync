@@ -24,6 +24,7 @@ import Vault from "../../common/vault";
 import { showToast } from "../../utils/toast";
 import { db } from "../../common/db";
 import { strings } from "@notesnook/intl";
+import { VAULT_LOCKS } from "../../da/vault";
 
 export const VaultSettings: SettingsGroup[] = [
   {
@@ -31,6 +32,12 @@ export const VaultSettings: SettingsGroup[] = [
     section: "vault",
     header: strings.vault(),
     settings: [
+      {
+        key: "da-vault-locks", // DA fork
+        title: "What the vault locks",
+        description: VAULT_LOCKS,
+        components: []
+      },
       {
         key: "create-vault",
         title: strings.createVault(),

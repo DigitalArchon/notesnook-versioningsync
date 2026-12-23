@@ -29,6 +29,7 @@ import { createWriteStream } from "../utils/stream-saver";
 import { Attachment } from "@notesnook/core";
 import { TaskManager } from "../common/task-manager";
 import { strings } from "@notesnook/intl";
+import { filesToOpen } from "../da/vault";
 
 let abortController: AbortController | undefined = undefined;
 class AttachmentStore extends BaseStore<AttachmentStore> {
@@ -46,6 +47,10 @@ class AttachmentStore extends BaseStore<AttachmentStore> {
   };
 
   download = async (ids: string[]) => {
+    // DA fork: not those of locked notes, unless the vault is open
+    ids = await filesToOpen(ids);
+    if (!ids.length) return;
+
     if (this.get().status)
       throw new Error(strings.waitForPreviousDownloadToFinish());
 

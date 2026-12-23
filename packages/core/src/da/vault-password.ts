@@ -40,9 +40,8 @@ class Changed extends Error {}
  * one transaction. What is saved or arrives meanwhile, a note or a version, is
  * encrypted again before that.
  *
- * With "Fuller version history" the stored versions of locked notes go along:
- * the history view would no longer open them, and restoring one would put
- * old-password text into the note.
+ * The stored versions of locked notes go along: the history view would no longer
+ * open them, and a password that was changed as it leaked would still do so.
  *
  * `write` runs that transaction while nothing else can save to the vault. It
  * is given the new key, and tells whether the change was made.
@@ -213,7 +212,6 @@ async function lockedNotes(db: Database, vaultId: string) {
 
 /** All encrypted versions, those of notes no longer locked among them. */
 async function lockedVersions(db: Database): Promise<LockedVersion[]> {
-  if (!db.options.daFullerHistory?.()) return [];
   const revisions = await Revisions.load(db);
   const rows = await db
     .sql()

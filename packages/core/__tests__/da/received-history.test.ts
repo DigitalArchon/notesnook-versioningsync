@@ -81,6 +81,14 @@ const edit = (content: any, text: string, after = HOUR) => ({
   dateEdited: content.dateEdited + after,
   dateModified: content.dateModified + after
 });
+let sessions = 0;
+/** Typed in this computer's editor, as a version of its own. */
+const type = (db: Database, id: string, text: string) =>
+  db.notes.add({
+    id,
+    sessionId: `typed${++sessions}`,
+    content: { type: "tiptap", data: p(text) }
+  });
 async function versions(db: Database, noteId: string) {
   const sessions = await db.noteHistory
     .get(noteId)
@@ -228,19 +236,44 @@ test("a change of title alone is a version too", async () => {
 });
 
 test("a note deleted for good on another device loses its history here", async () => {
-  const db = await setup();
-  const { id, content } = await syncedNote(db);
-  const other = await syncedNote(db, "other note");
-  await receive(db, "content", edit(content, "two"));
-  await receive(db, "content", edit(other.content, "other, changed"));
-  await receive(db, "note", {
-    id,
-    deleted: true,
-    dateModified: Date.now() + 2 * HOUR
-  });
-  await endFetch(db);
-  expect(await versions(db, id)).toHaveLength(0);
-  expect(await versions(db, other.id)).toHaveLength(2);
+  for (const enabled of [true, false]) {
+    const db = await setup(enabled);
+    const { id } = await syncedNote(db);
+    const other = await syncedNote(db, "other note");
+    for (const noteId of [id, other.id]) {
+      await type(db, noteId, "typed here");
+      await type(db, noteId, "and later");
+    }
+    await receive(db, "note", {
+      id,
+      deleted: true,
+      dateModified: Date.now() + 2 * HOUR
+    });
+    await endFetch(db);
+    expect(await versions(db, id)).toHaveLength(0);
+    expect(await versions(db, other.id)).toHaveLength(2);
+  }
+});
+
+test("a note locked on another device loses the versions typed here, whatever the switch says", async () => {
+  for (const enabled of [true, false]) {
+    const db = await setup(enabled);
+    const { id } = await syncedNote(db, "secret");
+    await type(db, id, "first secret");
+    await type(db, id, "second secret");
+    await db.sql().updateTable("content").set({ synced: true }).execute();
+    expect(await versions(db, id)).toHaveLength(2);
+    const content = await db.content.findByNoteId(id);
+    const data = await db
+      .storage()
+      .encrypt({ password: "vault" }, JSON.stringify(p("second secret")));
+    const locked = { ...edit(content, "", 2 * HOUR), data, locked: true };
+    await receive(db, "content", locked);
+    await endFetch(db);
+    expect(await versions(db, id)).toHaveLength(0);
+    const left = () => db.sql().selectFrom("sessioncontent").select("id");
+    expect(await left().execute()).toHaveLength(0);
+  }
 });
 
 test("a note locked on another device keeps no readable version here", async () => {
@@ -297,11 +330,12 @@ test("versions of a locked note open with the new vault password after a change"
     });
     await db.vault.changePassword("old password", "new password");
     const [first] = await versions(db, id);
-    const opened = db.vault.decryptContent(first as any, "new password");
-    // off, it is as upstream leaves it
-    if (enabled)
-      await expect(opened).resolves.toMatchObject({ data: p("two") });
-    else await expect(opened).rejects.toThrow();
+    await expect(
+      db.vault.decryptContent(first as any, "new password")
+    ).resolves.toMatchObject({ data: p("two") });
+    await expect(
+      db.vault.decryptContent(first as any, "old password")
+    ).rejects.toThrow();
   }
 });
 

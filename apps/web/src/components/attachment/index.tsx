@@ -66,6 +66,7 @@ import { useStore as useSelectionStore } from "../../stores/selection-store";
 import { strings } from "@notesnook/intl";
 import { showToast } from "../../utils/toast";
 import { PdfPreviewDialog } from "../../dialogs/pdf-preview-dialog";
+import { filesToOpen } from "../../da/vault";
 
 const FILE_ICONS: Record<string, Icon> = {
   "image/": FileImage,
@@ -265,6 +266,7 @@ const AttachmentMenuItems: (
         !attachment.mimeType.startsWith("image/") &&
         attachment.mimeType !== PDFMimeType,
       onClick: async () => {
+        if (!(await filesToOpen([attachment.id])).length) return; // DA fork
         if (attachment.mimeType.startsWith("image")) {
           await previewImageAttachment(attachment);
         } else if (attachment.mimeType === PDFMimeType) {
@@ -359,7 +361,8 @@ const AttachmentMenuItems: (
         const isDownloading = status?.type === "download";
         if (isDownloading) {
           await db.fs().cancel(attachment.hash);
-        } else await saveAttachment(attachment.hash);
+        } else if ((await filesToOpen([attachment.id])).length)
+          await saveAttachment(attachment.hash);
       }
     },
     {

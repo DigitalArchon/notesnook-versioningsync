@@ -35,6 +35,12 @@
 > - a new vault password goes to all locked notes at once or to none. If it was changed on another device,
 >   the vault locks here as soon as the app hears of it, and what you typed last is saved once you unlock it.
 >   A note left with an earlier password gets the present one when you open it with the earlier one;
+> - old versions of a locked note follow the vault: they get its new password too, and locking a note on another
+>   device removes its readable versions here. Deleting a note for good there removes all of them;
+> - files that are only in locked notes are shown and saved from the list of attachments only once the vault is
+>   open;
+> - a short vault password has to be confirmed, and the app says
+>   [what the vault doesn't lock](docs/security-and-privacy.md#the-vault);
 > - logging out asks first when something isn't saved yet, or the backup you chose to make has failed;
 > - closing the app saves what you typed last, and asks first if something can't be saved;
 > - a note open in several tabs, restored from a version or opened from the search shows its latest text, and

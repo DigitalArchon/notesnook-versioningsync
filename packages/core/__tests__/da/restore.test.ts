@@ -29,6 +29,7 @@ import {
   open,
   p,
   pass,
+  receiveChunk,
   runAll,
   send,
   texts,
@@ -101,7 +102,12 @@ test.each(["shown", "stored"])(
     await a.db.vault.add(NOTE);
     pass(MINUTE);
     await edit(a, "2", "locked");
-    await arrive(b, await send(a));
+    // a stored one is there only until the fetch that brings the lock ends
+    const sent = await send(a);
+    if (which === "shown") await arrive(b, sent);
+    else
+      await receiveChunk(b, "content", { ...sent.content, synced: undefined });
+    expect(!!(await b.db.noteHistory.session(id))).toBe(which === "stored");
     const [vault] = await a.db.vaults.all.items();
     await b.db.vaults.collection.put([JSON.parse(JSON.stringify(vault))]);
 

@@ -24,17 +24,20 @@ import { VAULT_ERRORS } from "@notesnook/core";
 import { strings } from "@notesnook/intl";
 import { useStore as useAppStore } from "../stores/app-store";
 import { useStore as useUserStore } from "../stores/user-store";
+import { VAULT_LOCKS, longPasswordCheck } from "../da/vault";
 
 class Vault {
   static async createVault() {
     if (await db.vault.exists()) return false;
+    const accept = longPasswordCheck(); // DA fork
     return showPasswordDialog({
       title: strings.createVault(),
-      subtitle: strings.createVaultDesc(),
+      subtitle: `${strings.createVaultDesc()} ${VAULT_LOCKS}`,
       inputs: {
         password: { label: strings.password(), autoComplete: "new-password" }
       },
       validate: async ({ password }) => {
+        accept(password);
         await db.vault.create(password);
         useAppStore.getState().setIsVaultCreated(true);
         showToast("success", strings.vaultCreated());
@@ -125,6 +128,7 @@ class Vault {
   }
 
   static changeVaultPassword() {
+    const accept = longPasswordCheck(); // DA fork
     return showPasswordDialog({
       title: strings.changeVaultPassword(),
       subtitle: strings.changeVaultPasswordDesc(),
@@ -139,6 +143,7 @@ class Vault {
         }
       },
       validate: async ({ oldPassword, newPassword }) => {
+        accept(newPassword);
         await db.vault.changePassword(oldPassword, newPassword);
         showToast("success", strings.passwordChangedSuccessfully());
         return true;

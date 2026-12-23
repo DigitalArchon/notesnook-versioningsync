@@ -48,6 +48,7 @@ export { sanitizeTag } from "./collections/tags.js";
 export { isReceivedSession } from "./da/received-versions.js";
 export { keepInHistory } from "./da/received-history.js";
 export { uploadAgainIfLost } from "./da/lost-files.js";
+export { filesOnlyInLockedNotes } from "./da/locked-notes.js";
 export { deviceOfSession } from "./da/history-ids.js";
 export {
   recordHistoryDeletions,
