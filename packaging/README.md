@@ -1,7 +1,25 @@
 # The AppImage
 
 This fork is released only as an AppImage for x86-64 Linux with glibc 2.35 or newer (Ubuntu 22.04,
-Debian 12, Fedora 36 and later).
+Debian 12, Fedora 36 and later). Make it executable, and start it. It needs `fusermount3` or `fusermount`, as
+every AppImage does; without them, start it with `--appimage-extract-and-run`.
+
+## Before you use it
+
+This is a beta, and it works with your real notes once you sign in.
+
+- **It is the same account.** An edit or deletion here reaches your phone and Notesnook's other apps, as it does
+  between any two of them. To only try it, start with "Use offline", or with a free account made for it.
+- **Make a backup first,** in the official app: Settings > Backup & export, and choose the one with
+  attachments. One without them has your notes, but none of your files. A backup made while signed out isn't
+  encrypted, so keep it somewhere safe.
+- **You can go back at any time.** Your notes are in your account as before, and the official app and its data
+  aren't touched. Only what this fork adds stays behind: the extra versions, history from your other
+  computers, and the access rules for AI tools. They are on your computers only, never in your account.
+- **Versions count towards your plan's limit:** 100 for each note on Notesnook's free plan. Extra versions from
+  your phone and other computers are counted with the rest, and the oldest go first.
+- **It doesn't update itself, or tell you of a new version.** To hear of new ones, choose Watch > Custom >
+  Releases on this repository's page on GitHub. To update, replace the AppImage. Your notes and settings stay.
 
 ## Checking a release
 
@@ -91,14 +109,15 @@ If you chose to start without the sandbox, that is remembered in
 
 ## Making a release
 
-1. `release.env` has the release number for this version of Notesnook. Raise it, or set it back to
-   1 after moving to a new version of Notesnook.
+1. `release.env` has the release number for this version of Notesnook. Raise it for every build that
+   is given to anyone, or set it back to 1 after moving to a new version of Notesnook.
 2. Commit, then `packaging/build-appimage.sh check`.
 3. Build the same commit on at least one other machine and compare the hashes: some differences
    only show between machines.
 4. Tag it, and publish the `.AppImage`, `.sha256` and `.zsync` from `dist/` as a GitHub release.
    The `.zsync` lets AppImageUpdate, Gear Lever and AppImageLauncher fetch only what changed. The
-   app itself never looks for updates.
+   app itself never looks for updates. Those tools ask GitHub for the latest release, which is never
+   one marked as a pre-release: say that it is a beta in its title instead.
 
 After moving to a new version of Notesnook, `pins.sh` needs its Electron version if the lockfile's
 changed. The build says so.

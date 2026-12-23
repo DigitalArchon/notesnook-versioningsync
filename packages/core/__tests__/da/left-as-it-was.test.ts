@@ -19,11 +19,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 import { expect, test } from "vitest";
 import { ReceivedHistory } from "../../src/da/received-history.js";
-import {
-  ProfileValue,
-  mergeAccess,
-  profilesOf
-} from "../../src/da/access-rules.js";
+import { mergeAccess, profilesOf } from "../../src/da/access-rules.js";
 import {
   Computer,
   MINUTE,
@@ -198,11 +194,7 @@ test("a version stored compressed by an earlier Notesnook reads the same elsewhe
 });
 
 test("a profile that was taken away doesn't come back wider unasked", () => {
-  const profile: ProfileValue = {
-    name: "AI",
-    everything: "none",
-    askFirst: true
-  };
+  const profile = { name: "AI", everything: "none", askFirst: true };
   const wide = { ...profile, everything: "write", askFirst: false };
   const record = (clock: number, value: unknown) => ({
     key: "p/x",

@@ -3,16 +3,20 @@
 > supported by Streetwriters, the makers of Notesnook. Please report problems with it
 > [here](https://github.com/DigitalArchon/notesnook-versioningsync/issues), not to them.
 >
+> **It is a beta.** It works with your real Notesnook account, so what you change or delete in it changes on
+> your phone too. Please read [Before you use it](packaging/README.md#before-you-use-it) first.
+>
 > It adds optional features to the Linux desktop app, each with a switch in **Settings > DA Config**.
 > The first two are on from the start, the others are off until you turn them on:
 >
 > - **Clearer lists:** large bold titles that wrap, a two-line preview, and a line between items;
 > - **Clearer search results:** each note on its own, its matches indented under a large title;
 > - **Fuller version history:** also keeps versions of edits made on your phone and other devices, one
->   for every five minutes of editing;
+>   for every five minutes of editing. This computer has to be on to receive them;
 > - **Version history synced between your computers,** encrypted, never through Notesnook's server:
 >   either through any folder you share between them (DA Drive, Syncthing, Dropbox, a network share),
->   or directly from one to the other through Tor, with nothing else to install or set up;
+>   or directly from one to the other through Tor, with nothing else to install or set up. All of them
+>   have to be signed in to the same Notesnook account;
 > - **Local access for AI tools (MCP):** Claude Code, Jan, LM Studio, Cherry Studio, Open WebUI and
 >   others can work with the notes you choose, down to single ones, and no others. By default you are
 >   asked before each change. Earlier titles and text can be restored while their versions are
@@ -25,18 +29,24 @@
 > - it never updates itself: new versions are new AppImages, from this repository's releases;
 > - it starts in dark mode, until you choose otherwise;
 > - theme updates are only looked for in the theme store, and applied only when you choose;
-> - signed out, it doesn't check the connection with Notesnook's server;
+> - signed out, it doesn't check the connection with Notesnook's server. Only the sign-in screen asks which
+>   server it is ([everything it contacts](docs/security-and-privacy.md#what-it-contacts));
 > - installing a theme doesn't send your user ID;
 > - a new vault password goes to all locked notes at once or to none. If it was changed on another device,
 >   the vault locks here as soon as the app hears of it, and what you typed last is saved once you unlock it.
 >   A note left with an earlier password gets the present one when you open it with the earlier one;
 > - logging out asks first when something isn't saved yet, or the backup you chose to make has failed;
+> - closing the app saves what you typed last, and asks first if something can't be saved;
+> - a note open in several tabs, restored from a version or opened from the search shows its latest text, and
+>   never takes the place of something you typed that isn't saved yet;
 > - a backup has its final name only once the disk or network share has taken all of it. If some of your files
 >   couldn't be downloaded for it, you are told which, and restoring a file never removes one that works before
->   the new one is there;
+>   the new one is there. Restoring a full backup works while you are signed in, also when its files aren't
+>   on this computer;
 > - automatic backups start when you turn them on, not at the next start;
 > - a file that only notes with *Sync off* use isn't uploaded, and a reminder made from such a note isn't
->   synced either;
+>   synced either. Such a note stays as it is when another device that hasn't heard of it changes or
+>   deletes its own copy;
 > - a note deleted on another device while you were writing in it isn't brought back: you are offered a
 >   separate copy, with *Sync off*;
 > - restoring a version gives the text you were shown, even if another computer has changed it since, and
@@ -45,7 +55,8 @@
 > - spell-check dictionaries are fetched over HTTPS, from Notesnook's server and never from Google.
 >
 > It is released only as an AppImage, whose build anyone can
-> [reproduce and check](packaging/README.md). Everything below is Notesnook's own README.
+> [reproduce and check](packaging/README.md). [Security and privacy](docs/security-and-privacy.md) says what
+> it contacts, and what it keeps where. Everything below is Notesnook's own README.
 
 <p align="center">
 <img style="align:center;" src="./resources/icon.png" alt="Notesnook Logo" width="100" />
