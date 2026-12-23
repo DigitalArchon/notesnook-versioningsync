@@ -681,9 +681,11 @@ export default class Backup {
     if (local && isSameKey(local, item)) {
       const attachment = mergeAttachmentInfo(local, item);
       return {
-        attachment: (await this.hasFile(local.hash))
-          ? attachment
-          : withoutUploadState(attachment)
+        // DA fork: the server is asked later (see da/lost-files)
+        attachment:
+          local.dateUploaded || (await this.db.fs().exists(local.hash))
+            ? attachment
+            : withoutUploadState(attachment)
       };
     }
 
@@ -730,13 +732,6 @@ export default class Backup {
       .storage()
       .decrypt(attachmentsKey, key)
       .catch(() => undefined));
-  }
-
-  private async hasFile(hash: string) {
-    return (
-      (await this.db.fs().exists(hash)) ||
-      (await this.db.fs().getUploadedFileSize(hash)) > 0
-    );
   }
 
   private validate(backup: LegacyBackupFile | BackupFile) {

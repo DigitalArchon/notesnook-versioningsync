@@ -38,7 +38,7 @@ import { showToast } from "../utils/toast";
 import { readFile, showFilePicker } from "../utils/file-picker";
 import { logger } from "../utils/logger";
 import { ProgressReportCallback, TaskManager } from "./task-manager";
-import { EVENTS, parseInternalLink } from "@notesnook/core";
+import { EVENTS, parseInternalLink, uploadAgainIfLost } from "@notesnook/core";
 import { createWritableStream } from "./desktop-bridge";
 import { FeatureDialog, FeatureKeys } from "../dialogs/feature-dialog";
 import { User } from "@notesnook/core";
@@ -336,6 +336,11 @@ export async function restoreBackupFile(backupFile: File) {
             "The backup file does not contain the verification .nnbackup file."
           );
 
+        // DA fork: made and saved now if the account has none yet, as nothing
+        // can be asked of the server in the transaction
+        if (useUserStore.getState().isLoggedIn)
+          await db.user.getAttachmentsKey();
+
         // all files are restored or none
         await db.transaction(async (tx) => {
           for (const entry of entries) {
@@ -383,6 +388,7 @@ export async function restoreBackupFile(backupFile: File) {
         let current = 0;
         // DA fork: one file that can't be restored doesn't stop the others
         const failed: string[] = [];
+        let hasServer = true;
         for (const entry of attachments) {
           const hash = entry.name.replace("attachments/", "");
 
@@ -395,7 +401,8 @@ export async function restoreBackupFile(backupFile: File) {
           const attachment = await db.attachments.attachment(hash);
           if (!attachment || skippedAttachments.has(hash)) continue;
 
-          await restoreFile(
+          const wasHere = await db.fs().exists(hash);
+          const isRestored = await restoreFile(
             streamablefs,
             attachment,
             entry
@@ -406,10 +413,17 @@ export async function restoreBackupFile(backupFile: File) {
                   isFeatureSupported("opfs") ? "copy" : "nocopy"
                 )
               )
-          ).catch((e) => {
-            logger.error(e, "Could not restore a file", { hash });
-            failed.push(attachment.filename || hash);
-          });
+          ).then(
+            () => true,
+            (e) => {
+              logger.error(e, "Could not restore a file", { hash });
+              failed.push(attachment.filename || hash);
+              return false;
+            }
+          );
+          if (isRestored && !wasHere && attachment.dateUploaded)
+            if (hasServer) hasServer = await uploadAgainIfLost(db, hash);
+            else await db.attachments.reset(attachment.id);
         }
         if (failed.length)
           throw new Error(

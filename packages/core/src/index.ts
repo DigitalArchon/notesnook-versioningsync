@@ -47,6 +47,7 @@ export type { SyncOptions } from "./api/sync/index.js";
 export { sanitizeTag } from "./collections/tags.js";
 export { isReceivedSession } from "./da/received-versions.js";
 export { keepInHistory } from "./da/received-history.js";
+export { uploadAgainIfLost } from "./da/lost-files.js";
 export { deviceOfSession } from "./da/history-ids.js";
 export {
   recordHistoryDeletions,

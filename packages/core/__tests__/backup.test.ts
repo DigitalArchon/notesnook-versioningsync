@@ -21,6 +21,7 @@ import { expect, test, vi } from "vitest";
 import { databaseTest, loginFakeUser, TEST_NOTE } from "./utils";
 import Database from "../src/api/index.js";
 import { FileStorage } from "../src/database/fs.js";
+import { uploadAgainIfLost } from "../src/da/lost-files.js";
 
 async function restoreWithDifferentKey(
   db: Database,
@@ -184,6 +185,7 @@ test("restoring a full backup should re-upload an attachment whose file is lost 
   vi.spyOn(FileStorage.prototype, "getUploadedFileSize").mockResolvedValue(0);
 
   const skipped = await importBackup(db, backup);
+  expect(await uploadAgainIfLost(db, hash)).toBe(true);
 
   expect(skipped).toEqual([]);
   expect((await db.attachments.attachment(hash))?.dateUploaded).toBeFalsy();
@@ -191,6 +193,36 @@ test("restoring a full backup should re-upload an attachment whose file is lost 
 });
 
 // DA fork
+test("a backup is restored in a transaction without asking the server anything", async () => {
+  const { db, hash } = await createAccountWithAttachment();
+  const attachment = (await db.attachments.attachment(hash))!;
+  const dateUploaded = Date.now();
+  await db.attachments.collection.update([attachment.id], { dateUploaded });
+  const { attachmentsKey, backups } = await exportBackup(db, "full");
+  await db.fs().deleteFile(hash, true);
+  const size = vi
+    .spyOn(FileStorage.prototype, "getUploadedFileSize")
+    // as the app's own does it
+    .mockImplementation(async () => {
+      await db.tokenManager.getAccessToken();
+      return 1;
+    });
+
+  await db.transaction(async (tx) => {
+    for (const backup of backups)
+      await tx.backup.import(backup, { attachmentsKey });
+  });
+  expect(size).not.toHaveBeenCalled();
+  expect((await db.attachments.attachment(hash))?.dateUploaded).toBeTruthy();
+
+  expect(await uploadAgainIfLost(db, hash)).toBe(true);
+  expect((await db.attachments.attachment(hash))?.dateUploaded).toBeTruthy();
+  size.mockResolvedValue(-1); // offline: it is looked at when it is uploaded
+  expect(await uploadAgainIfLost(db, hash)).toBe(false);
+  expect((await db.attachments.attachment(hash))?.dateUploaded).toBeFalsy();
+  vi.restoreAllMocks();
+});
+
 test("a full backup names the files it doesn't have, and isn't noted as made", () =>
   databaseTest().then(async (db) => {
     await loginFakeUser(db);
