@@ -63,6 +63,11 @@ import { setToolbarPreset } from "./toolbar-config";
 import { useKeyStore } from "../interfaces/key-store";
 import { TaskScheduler } from "../utils/task-scheduler";
 import { path } from "@notesnook-importer/core/dist/src/utils/path";
+import {
+  nameFiles,
+  restoreFile,
+  tellIncompleteBackup
+} from "../da/backup-files";
 
 export const CREATE_BUTTON_MAP = {
   notes: {
@@ -129,6 +134,8 @@ export async function createBackup(
   );
   const ext = "nnbackupz";
   const filePath = `${filename}.${ext}`;
+  // DA fork: files that couldn't be read or downloaded, so aren't in it
+  const missing: string[] = [];
 
   const error = await TaskManager.startTask<Error | void>({
     type: background ? "status" : "modal",
@@ -139,7 +146,7 @@ export async function createBackup(
       const { createZipStream } = await import("../utils/streams/zip-stream");
       const writeStream = await createWritableStream(filePath);
       const files = backupToZipFiles(
-        { encrypt: encryptedBackups, mode, background },
+        { encrypt: encryptedBackups, mode, background, missing },
         report
       );
       await new ReadableStream<ZipFile>(
@@ -165,7 +172,10 @@ export async function createBackup(
       `${strings.backupFailed()}: ${(error as Error).message}`
     );
     console.error(error);
+  } else if (missing.length) {
+    await tellIncompleteBackup(missing, background);
   } else {
+    await db.backup.updateBackupTime(mode);
     const backupDirectory = useSettingStore.getState().backupStorageLocation;
     showToast(
       "success",
@@ -184,17 +194,21 @@ async function* backupToZipFiles(
     encrypt?: boolean;
     mode?: "full" | "partial";
     background?: boolean;
+    missing: string[];
   },
   report: ProgressReportCallback
 ): AsyncGenerator<ZipFile> {
-  const { encrypt, mode, background } = options;
+  const { encrypt, mode, background, missing } = options;
   const encoder = new TextEncoder();
   for await (const output of db.backup.export({
     type: "web",
     encrypt,
-    mode
+    mode,
+    keepTime: true
   })) {
-    if (output.type === "file") {
+    if (output.type === "missing") {
+      missing.push(output.filename || output.hash);
+    } else if (output.type === "file") {
       const file = output;
       report({
         text: background
@@ -214,7 +228,10 @@ async function* backupToZipFiles(
         current: output.current
       });
       const handle = await streamablefs.readFile(output.hash);
-      if (!handle) continue;
+      if (!handle) {
+        missing.push(output.hash);
+        continue;
+      }
       yield {
         path: output.path,
         data: handle.readable
@@ -364,6 +381,8 @@ export async function restoreBackupFile(backupFile: File) {
         await db.initCollections();
 
         let current = 0;
+        // DA fork: one file that can't be restored doesn't stop the others
+        const failed: string[] = [];
         for (const entry of attachments) {
           const hash = entry.name.replace("attachments/", "");
 
@@ -376,22 +395,26 @@ export async function restoreBackupFile(backupFile: File) {
           const attachment = await db.attachments.attachment(hash);
           if (!attachment || skippedAttachments.has(hash)) continue;
 
-          await streamablefs.deleteFile(attachment.hash);
-          const handle = await streamablefs.createFile(
-            attachment.hash,
-            attachment.size,
-            attachment.mimeType
-          );
-          await entry
-            .stream()
-            .pipeThrough(
-              new ChunkedStream(
-                attachment.chunkSize + ABYTES,
-                isFeatureSupported("opfs") ? "copy" : "nocopy"
+          await restoreFile(
+            streamablefs,
+            attachment,
+            entry
+              .stream()
+              .pipeThrough(
+                new ChunkedStream(
+                  attachment.chunkSize + ABYTES,
+                  isFeatureSupported("opfs") ? "copy" : "nocopy"
+                )
               )
-            )
-            .pipeTo(handle.writeable);
+          ).catch((e) => {
+            logger.error(e, "Could not restore a file", { hash });
+            failed.push(attachment.filename || hash);
+          });
         }
+        if (failed.length)
+          throw new Error(
+            `your notes are back, but ${nameFiles(failed)} couldn't be restored`
+          );
       }
     });
     if (error) {

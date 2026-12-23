@@ -240,11 +240,14 @@ class SettingStore extends BaseStore<SettingStore> {
   setBackupReminderOffset = (offset: number) => {
     Config.set("backupReminderOffset", offset);
     this.set({ backupReminderOffset: offset });
+    // DA fork: from now on, not from the next start on
+    import("../common/notices").then((n) => n.scheduleBackups());
   };
 
   setFullBackupReminderOffset = (offset: number) => {
     Config.set("fullBackupReminderOffset", offset);
     this.set({ fullBackupReminderOffset: offset });
+    import("../common/notices").then((n) => n.scheduleFullBackups());
   };
 
   toggleDoubleSpacedParagraphs = () => {

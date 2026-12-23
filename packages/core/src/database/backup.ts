@@ -289,6 +289,8 @@ export default class Backup {
     type: BackupPlatform;
     encrypt?: boolean;
     mode?: "full" | "partial";
+    /** DA fork: the caller notes the time itself, once the backup is really there */
+    keepTime?: boolean;
   }): AsyncGenerator<
     | {
         type: "file";
@@ -301,11 +303,13 @@ export default class Backup {
         hash: string;
         total: number;
         current: number;
-      },
+      }
+    // DA fork: a file that should have been in it
+    | { type: "missing"; hash: string; filename: string },
     void,
     unknown
   > {
-    const { encrypt = false, type, mode = "partial" } = options;
+    const { encrypt = false, type, mode = "partial", keepTime } = options;
     if (this.db.migrations.version === 5.9) {
       yield* this.exportLegacy(type, encrypt);
       return;
@@ -354,7 +358,7 @@ export default class Backup {
 
     if (backupState.buffer.length > 0) yield* this.bufferToFile(backupState);
     if (mode === "partial") {
-      await this.updateBackupTime("partial");
+      if (!keepTime) await this.updateBackupTime("partial");
       return;
     }
 
@@ -375,8 +379,14 @@ export default class Backup {
           !(await this.db
             .fs()
             .downloadFile("backup", attachment.hash, attachment.chunkSize))
-        )
+        ) {
+          yield {
+            type: "missing",
+            hash: attachment.hash,
+            filename: attachment.filename
+          };
           continue;
+        }
         yield {
           type: "attachment",
           hash: attachment.hash,
@@ -387,7 +397,7 @@ export default class Backup {
       }
     }
 
-    await this.updateBackupTime("full");
+    if (!keepTime) await this.updateBackupTime("full");
   }
 
   private async *backupCollection<T, B extends boolean>(

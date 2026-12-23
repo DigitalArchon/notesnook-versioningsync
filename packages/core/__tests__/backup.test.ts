@@ -17,7 +17,6 @@ You should have received a copy of the GNU General Public License
 along with this program.  If not, see <http://www.gnu.org/licenses/>.
 */
 
-
 import { expect, test, vi } from "vitest";
 import { databaseTest, loginFakeUser, TEST_NOTE } from "./utils";
 import Database from "../src/api/index.js";
@@ -129,7 +128,9 @@ async function importBackup(
 ) {
   const skipped: string[] = [];
   for (const backup of backups)
-    skipped.push(...((await db.backup.import(backup, { attachmentsKey })) || []));
+    skipped.push(
+      ...((await db.backup.import(backup, { attachmentsKey })) || [])
+    );
   return skipped;
 }
 
@@ -188,3 +189,38 @@ test("restoring a full backup should re-upload an attachment whose file is lost 
   expect((await db.attachments.attachment(hash))?.dateUploaded).toBeFalsy();
   vi.restoreAllMocks();
 });
+
+// DA fork
+test("a full backup names the files it doesn't have, and isn't noted as made", () =>
+  databaseTest().then(async (db) => {
+    await loginFakeUser(db);
+    const save = (data: string, name: string) =>
+      db.attachments.save(
+        Buffer.from(data).toString("base64"),
+        "text/plain",
+        name
+      );
+    const [here, gone] = [
+      await save("here", "here.txt"),
+      await save("gone", "gone.txt")
+    ];
+    vi.spyOn(FileStorage.prototype, "downloadFile").mockImplementation(
+      async (_group, hash) => hash === here
+    );
+    const files: string[] = [];
+    for await (const output of db.backup.export({
+      type: "web",
+      mode: "full",
+      keepTime: true
+    }))
+      if (output.type !== "file")
+        files.push(
+          `${output.type} ${
+            output.type === "missing" ? output.filename : output.hash
+          }`
+        );
+    vi.restoreAllMocks();
+    expect(files.sort()).toEqual([`attachment ${here}`, "missing gone.txt"]);
+    expect(gone).toBeTruthy();
+    expect(await db.backup.lastBackupTime()).toBeFalsy();
+  }));
