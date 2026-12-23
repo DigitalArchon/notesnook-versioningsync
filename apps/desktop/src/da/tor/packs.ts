@@ -51,8 +51,10 @@ const MOST = 20_000;
  */
 export class Packs {
   private readonly root: string;
-  /** Files other exchanges are just fetching, by path: how many of them. */
-  private readonly coming = new Map<string, number>();
+  /** Files that exchanges now going on are about, by path: how many of them. */
+  private readonly reserved = new Map<string, number>();
+  /** Files that would have been removed, but were reserved. */
+  private readonly spared = new Set<string>();
   constructor(folder: string, private readonly own: string) {
     this.root = path.join(folder, ...LAYOUT);
   }
@@ -70,6 +72,39 @@ export class Packs {
             : await this.index(account, computer);
     }
     return all;
+  }
+
+  /**
+   * Keeps the files of these indexes until the exchange they came with is over,
+   * whether it has fetched them yet or not: another that is slower, and has an
+   * older index, would take them for replaced ones. Call the returned function
+   * at the end, however it ended.
+   */
+  reserve(theirs: Indexes) {
+    const files: { file: string; account: string; computer: string }[] = [];
+    for (const [account, computer, index] of each(theirs)) {
+      if (computer === this.own) continue;
+      for (const name of new Set(index.packs)) {
+        const file = path.join(this.at(account, computer), name);
+        files.push({ file, account, computer });
+        this.reserved.set(file, (this.reserved.get(file) || 0) + 1);
+      }
+    }
+    return async () => {
+      for (const { file } of files) {
+        const others = (this.reserved.get(file) || 1) - 1;
+        if (others) this.reserved.set(file, others);
+        else this.reserved.delete(file);
+      }
+      for (const { file, account, computer } of files)
+        if (this.spared.has(file) && !this.reserved.has(file))
+          await serialized(this.at(account, computer), async () => {
+            if (this.reserved.has(file) || !this.spared.delete(file)) return;
+            const { packs } = await this.index(account, computer);
+            if (!packs.includes(path.basename(file)))
+              await rm(file, { force: true });
+          });
+    };
   }
 
   /** What this computer lacks of what another has. */
@@ -108,11 +143,12 @@ export class Packs {
         await this.save(account, computer, index);
         const kept = new Set(index.packs);
         // One of an exchange that broke off, and since replaced, goes too. What
-        // another exchange is fetching stays: it may be of a newer index.
+        // another exchange is about stays: it may be of a newer index.
         for (const name of have) {
           const file = path.join(folder, name);
-          if (!kept.has(name) && !this.coming.has(file))
-            await rm(file, { force: true });
+          if (kept.has(name)) continue;
+          if (this.reserved.has(file)) this.spared.add(file);
+          else await rm(file, { force: true });
         }
       });
     }
@@ -136,23 +172,13 @@ export class Packs {
     const files = wanted.map(([account, computer, name]) =>
       path.join(this.at(account, computer), name)
     );
-    for (const file of files)
-      this.coming.set(file, (this.coming.get(file) || 0) + 1);
-    try {
-      for (const file of files) {
-        const bytes = await wire.receiveBytes();
-        // a pack's name has its hash: a damaged one is asked for again later
-        const hash = createHash("sha256").update(bytes).digest("hex");
-        if (!file.endsWith(`-${hash.slice(0, 24)}.nnh`)) continue;
-        await put(file, bytes);
-        count++;
-      }
-    } finally {
-      for (const file of files) {
-        const others = (this.coming.get(file) || 1) - 1;
-        if (others) this.coming.set(file, others);
-        else this.coming.delete(file);
-      }
+    for (const file of files) {
+      const bytes = await wire.receiveBytes();
+      // a pack's name has its hash: a damaged one is asked for again later
+      const hash = createHash("sha256").update(bytes).digest("hex");
+      if (!file.endsWith(`-${hash.slice(0, 24)}.nnh`)) continue;
+      await put(file, bytes);
+      count++;
     }
     return count;
   }

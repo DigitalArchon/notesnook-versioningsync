@@ -658,6 +658,7 @@ export class Peers extends EventEmitter {
     if (!packs || !stored) return;
     this.syncing.add(id);
     this.changedState();
+    let release = async () => {};
     try {
       const own: Member = { ...this.me(), clock: stored.clock };
       const [, theirs] = await Promise.all([
@@ -671,6 +672,7 @@ export class Peers extends EventEmitter {
       if (run !== this.run) return;
       await this.mergeMembers(theirs.members);
       const indexes = (theirs.indexes || {}) as Indexes;
+      release = packs.reserve(indexes);
       const wanted = await packs.lacking(indexes);
       const [, want] = await Promise.all([
         wire.send({ t: "want", packs: wanted }),
@@ -693,6 +695,7 @@ export class Peers extends EventEmitter {
     } finally {
       this.syncing.delete(id);
       this.changedState();
+      await release();
     }
   }
 

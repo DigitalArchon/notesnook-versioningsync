@@ -127,8 +127,13 @@ test("a pack of an exchange that broke off goes once it is replaced", async () =
     [account]: { [member.id]: { seq, packs: packs.map(name) } }
   });
   const sync = async (theirs: any, from: any) => {
-    await packs.receive(from, await packs.lacking(theirs));
-    await packs.settle(theirs);
+    const release = packs.reserve(theirs);
+    try {
+      await packs.receive(from, await packs.lacking(theirs));
+      await packs.settle(theirs);
+    } finally {
+      await release();
+    }
   };
   const have = async () =>
     (await readdir(at)).filter((file) => file.endsWith(".nnh")).sort();
@@ -148,6 +153,68 @@ test("a pack of an exchange that broke off goes once it is replaced", async () =
   last(6);
   await newer;
   expect(await have()).toEqual([name(5), name(6)]);
+});
+
+test("a slower exchange with an older index takes nothing from a newer one", async () => {
+  const { peers } = await connected();
+  const account = "a".repeat(32);
+  const writer = "computerc";
+  const at = join(dir, ...LAYOUT, account, writer);
+  const pack = (text: string) =>
+    `${text}-${createHash("sha256")
+      .update(text)
+      .digest("hex")
+      .slice(0, 24)}.nnh`;
+  const have = async () =>
+    (await readdir(at))
+      .filter((file) => file.endsWith(".nnh"))
+      .map((file) => file.split("-")[0])
+      .sort();
+  /** A computer that has these packs, and wants nothing until `end`. */
+  const exchange = (seq: number, texts: string[], lacking: string[]) => {
+    let end = () => {};
+    const ended = new Promise<void>((resolve) => (end = resolve));
+    const files = lacking.map((text) => Buffer.from(text));
+    const answers = [
+      async () => ({
+        members: [],
+        indexes: { [account]: { [writer]: { seq, packs: texts.map(pack) } } }
+      }),
+      async () => ({ packs: [[account, writer, pack("none")]] }),
+      async () => ({})
+    ];
+    const wire = {
+      send: async () => {},
+      receive: () => answers.shift()!(),
+      receiveBytes: async () => files.shift(),
+      sendBytes: () => ended
+    };
+    const done: Promise<void> = (peers as any).exchange(wire, member.id);
+    done.catch(() => undefined); // it can break off before it is looked at
+    return { end, done };
+  };
+
+  const older = exchange(2, ["two"], ["two"]);
+  await vi.waitFor(async () => expect(await have()).toEqual(["two"]));
+  const newer = exchange(3, ["three"], ["three"]);
+  await vi.waitFor(async () => expect(await have()).toEqual(["three", "two"]));
+  older.end();
+  await older.done;
+  expect(await have()).toEqual(["three", "two"]);
+  newer.end();
+  await newer.done;
+  expect(await have()).toEqual(["three"]);
+
+  // and what was spared for one that then broke off goes with it
+  const broken = exchange(5, ["five", "six"], ["five"]);
+  await vi.waitFor(async () => expect(await have()).toContain("five"));
+  broken.end();
+  await expect(broken.done).rejects.toThrow();
+  const last = exchange(6, ["seven"], ["seven"]);
+  last.end();
+  await last.done;
+  expect(await have()).toEqual(["seven"]);
+  peers.stop();
 });
 
 test("removing the last peer cancels scheduled sync", async () => {
