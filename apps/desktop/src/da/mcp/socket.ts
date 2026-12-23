@@ -22,10 +22,12 @@ import { chmodSync, mkdirSync, rmSync } from "fs";
 import { createServer, Server, Socket } from "net";
 import path from "path";
 import { handleText } from "./protocol";
-import { toolWithKey } from "./store";
+import { isApp, toolWithKey } from "./store";
 import { backendFor } from "./window";
 
 const MAX_LINE = 4 * 1024 * 1024;
+/** An app's message can have a note's pictures in it. */
+const MAX_LINE_OF_AN_APP = 64 * 1024 * 1024;
 const MAX_CONNECTIONS = 32;
 
 /**
@@ -68,15 +70,20 @@ function accept(connection: Socket) {
   connection.on("close", () => connections.delete(connection));
   connection.on("error", () => connection.destroy());
 
-  let buffer = "";
+  let parts: string[] = []; // of the line that hasn't ended yet
+  let length = 0;
+  let most = MAX_LINE;
   let backend: ReturnType<typeof backendFor> | undefined;
   const deadline = setTimeout(() => connection.destroy(), 5000);
   connection.on("data", (data: string) => {
-    buffer += data;
-    if (buffer.length > MAX_LINE) return connection.destroy();
-    for (let end; (end = buffer.indexOf("\n")) >= 0; ) {
-      const line = buffer.slice(0, end).trim();
-      buffer = buffer.slice(end + 1);
+    length += data.length;
+    if (length > most) return connection.destroy();
+    let rest = data;
+    for (let end; (end = rest.indexOf("\n")) >= 0; ) {
+      const line = (parts.join("") + rest.slice(0, end)).trim();
+      rest = rest.slice(end + 1);
+      parts = [];
+      length = rest.length;
       if (!backend) {
         clearTimeout(deadline);
         const tool = toolWithKey(line);
@@ -85,11 +92,13 @@ function accept(connection: Socket) {
           return;
         }
         backend = backendFor(tool.id);
+        if (isApp(tool)) most = MAX_LINE_OF_AN_APP;
         connection.write("ok\n");
       } else if (line)
         handleText(line, backend, app.getVersion()).then((answer) => {
           if (answer && connection.writable) connection.write(`${answer}\n`);
         });
     }
+    if (rest) parts.push(rest);
   });
 }

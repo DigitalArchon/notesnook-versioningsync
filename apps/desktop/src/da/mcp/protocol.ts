@@ -34,11 +34,10 @@ export const PROTOCOL_VERSIONS = [
 export type MCPBackend = {
   /** The tools this client may use. */
   tools(): Promise<object[]>;
-  call(
-    name: string,
-    args: Record<string, unknown>
-  ): Promise<{ text: string; isError?: boolean }>;
+  call(name: string, args: Record<string, unknown>): Promise<Answer>;
 };
+/** What a tool says, and for an app of ours the same as data. */
+export type Answer = { text: string; isError?: boolean; data?: object };
 
 type Message = {
   jsonrpc?: string;
@@ -96,7 +95,7 @@ export async function handleMessage(
       if (typeof params?.name !== "string")
         return error(id, -32602, "The tool's name is missing.");
       const args = params.arguments;
-      const { text, isError } = await backend.call(
+      const { text, isError, data } = await backend.call(
         params.name,
         typeof args === "object" && args !== null && !Array.isArray(args)
           ? args
@@ -104,6 +103,7 @@ export async function handleMessage(
       );
       return result({
         content: [{ type: "text", text }],
+        ...(data ? { structuredContent: data } : {}),
         ...(isError ? { isError: true } : {})
       });
     }

@@ -18,15 +18,28 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 */
 
 import { Button, Flex, Label, Text } from "@theme-ui/components";
-import { ReactNode, useState } from "react";
+import { Notebook } from "@notesnook/core";
+import { ReactNode, useEffect, useState } from "react";
 import { BaseDialogProps, DialogManager } from "../../common/dialog-manager";
+import { db } from "../../common/db";
 import Dialog from "../../components/dialog";
 import Field from "../../components/field";
 import { writeToClipboard } from "../../utils/clipboard";
 import { showToast } from "../../utils/toast";
-import { addTool, changeAIAccess, useAIAccess } from "./access";
+import { store as appStore } from "../../stores/app-store";
+import { store as notebookStore } from "../../stores/notebook-store";
+import {
+  addProfile,
+  addTool,
+  changeAIAccess,
+  setRules,
+  useAIAccess
+} from "./access";
 import { Choice } from "./choice";
 import { CLIENTS, Setup, freeName } from "./clients";
+
+/** Stands for a profile, or a notebook, that is to be made. */
+const NEW = "";
 
 export const AddAIToolDialog = DialogManager.register(function AddAIToolDialog({
   onClose
@@ -37,6 +50,25 @@ export const AddAIToolDialog = DialogManager.register(function AddAIToolDialog({
   const [name, setName] = useState(() => freeName(client, taken));
   const [profile, setProfile] = useState(profiles[0]?.id || "");
   const [setup, setSetup] = useState<Setup>();
+  const { isApp, isHttp, name: clientName } = CLIENTS[client];
+  // only for an app: what its new profile lets it do
+  const [notebooks, setNotebooks] = useState<Notebook[]>([]);
+  const [notebook, setNotebook] = useState(NEW);
+  const [reads, setReads] = useState<"none" | "read">("none");
+  useEffect(() => {
+    db.notebooks.all
+      .items(undefined, { sortBy: "title", sortDirection: "asc" })
+      .then(setNotebooks);
+  }, []);
+  const choose = (client: string) => {
+    const { isApp, name } = CLIENTS[client];
+    setClient(client);
+    setName(freeName(client, taken));
+    const own = profiles.find((profile) => profile.name === name);
+    setProfile(isApp ? own?.id || NEW : profile || profiles[0]?.id || "");
+    // the one it had before, if it was added once already
+    setNotebook(notebooks.find((n) => n.title === name)?.id || NEW);
+  };
 
   if (setup)
     return (
@@ -76,11 +108,14 @@ export const AddAIToolDialog = DialogManager.register(function AddAIToolDialog({
       negativeButton={{ text: "Cancel", onClick: () => onClose(false) }}
       positiveButton={{
         text: "Add",
-        disabled: !name.trim() || !profile,
+        disabled: !name.trim() || (!profile && !isApp),
         onClick: async () => {
-          const { isHttp, setup } = CLIENTS[client];
+          const { setup } = CLIENTS[client];
           try {
-            const key = await addTool(name.trim(), client, profile);
+            const id =
+              profile || (await profileForApp(name.trim(), notebook, reads));
+            setProfile(id);
+            const key = await addTool(name.trim(), client, id);
             if (isHttp) await changeAIAccess({ isHttpOn: true });
             const url = `http://127.0.0.1:${httpPort}/mcp`;
             setSetup(setup({ name, command, url, key }));
@@ -101,10 +136,7 @@ export const AddAIToolDialog = DialogManager.register(function AddAIToolDialog({
                 title: title || name
               })
             )}
-            onChange={(client) => {
-              setClient(client);
-              setName(freeName(client, taken));
-            }}
+            onChange={choose}
           />
         </Labelled>
         <Field
@@ -118,14 +150,47 @@ export const AddAIToolDialog = DialogManager.register(function AddAIToolDialog({
           <Choice
             id="ai-tool-profile"
             value={profile}
-            options={profiles.map(({ id, name }) => ({
-              value: id,
-              title: name
-            }))}
+            options={[
+              ...(isApp
+                ? [{ value: NEW, title: `A new one, for ${clientName}` }]
+                : []),
+              ...profiles.map(({ id, name }) => ({ value: id, title: name }))
+            ]}
             onChange={setProfile}
           />
         </Labelled>
-        {CLIENTS[client].isHttp && (
+        {isApp && profile === NEW && (
+          <>
+            <Labelled label="It saves notes to the notebook">
+              <Choice
+                id="ai-tool-notebook"
+                value={notebook}
+                options={[
+                  { value: NEW, title: `A new one: ${clientName}` },
+                  ...notebooks.map(({ id, title }) => ({ value: id, title }))
+                ]}
+                onChange={setNotebook}
+              />
+            </Labelled>
+            <Labelled label="It can read">
+              <Choice
+                id="ai-tool-reads"
+                value={reads}
+                options={[
+                  { value: "none", title: "What is in that notebook" },
+                  { value: "read", title: "All notes, but for locked ones" }
+                ]}
+                onChange={(value) => setReads(value as typeof reads)}
+              />
+            </Labelled>
+            <Text variant="subBody">
+              It saves without asking first, and only when you tell it to. To
+              let it read just some of your notes, or keep some from it,
+              right-click a note, notebook, tag or colour and choose AI access.
+            </Text>
+          </>
+        )}
+        {isHttp && (
           <Text variant="subBody">
             This turns on access over HTTP, on this computer only.
           </Text>
@@ -134,6 +199,23 @@ export const AddAIToolDialog = DialogManager.register(function AddAIToolDialog({
     </Dialog>
   );
 });
+
+/** What an app needs, in one step: a notebook to save to, and what it can read. */
+async function profileForApp(
+  name: string,
+  notebook: string,
+  everything: "none" | "read"
+) {
+  const to = notebook || (await db.notebooks.add({ title: name }));
+  if (!to) throw new Error("Couldn't make the notebook.");
+  if (!notebook) {
+    await notebookStore.refresh();
+    await appStore.refreshNavItems();
+  }
+  const profile = await addProfile(name, { everything, askFirst: false });
+  await setRules(profile, [`notebook:${to}`], "write");
+  return profile;
+}
 
 const isEmpty = (profile?: { everything: string; rules: object }) =>
   !profile ||

@@ -171,11 +171,19 @@ async function save(access: AccessState) {
   await db.kv().write("daAIAccess", access);
 }
 
-export async function addProfile(name: string) {
+export async function addProfile(
+  name: string,
+  settings: Partial<Pick<AccessProfile, "everything" | "askFirst">> = {}
+) {
   const id = Array.from(crypto.getRandomValues(new Uint8Array(8)), (byte) =>
     byte.toString(16).padStart(2, "0")
   ).join("");
-  await changeProfile(id, { name, everything: "none", askFirst: true });
+  await changeProfile(id, {
+    name,
+    everything: "none",
+    askFirst: true,
+    ...settings
+  });
   return id;
 }
 

@@ -31,6 +31,9 @@ export type MCPTool = {
   profile: string;
   addedAt: number;
 };
+/** An app that saves notes with their pictures, not an AI tool (see core's app-tools). */
+export const isApp = ({ client }: MCPTool) =>
+  client === "da-assistant" || client === "da-toolkit";
 type StoredTool = MCPTool & { keyHash: string };
 
 export type MCPSettings = {

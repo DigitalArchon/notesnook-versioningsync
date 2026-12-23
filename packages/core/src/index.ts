@@ -71,6 +71,11 @@ export {
   type ToolDefinition,
   type ToolResult
 } from "./da/note-tools.js";
+export {
+  AppTools,
+  type AppToolsHooks,
+  type GivenPicture
+} from "./da/app-tools.js";
 export { default as DataURL } from "./utils/dataurl.js";
 export { type ResolveInternalLink } from "./content-types/tiptap.js";
 export type * from "./api/wrapped.js";

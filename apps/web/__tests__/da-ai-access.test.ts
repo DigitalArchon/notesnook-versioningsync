@@ -52,6 +52,8 @@ vi.mock("../src/da/features", () => ({ useDAFeatures: {} }));
 vi.mock("../src/da/history-sync", () => ({ useHistorySync: {} }));
 vi.mock("../src/utils/logger", () => ({ logger: console }));
 vi.mock("../src/da/ai/approval-dialog", () => ({ ApprovalDialog: {} }));
+vi.mock("../src/dialogs/settings", () => ({ SettingsDialog: {} }));
+vi.mock("../src/da/ai/pictures", () => ({ asNotesnookKeepsIt: {} }));
 
 import { logAccess, withTitlesOnly } from "../src/da/ai/access";
 import { answerAITools } from "../src/da/ai/requests";

@@ -17,14 +17,23 @@ You should have received a copy of the GNU General Public License
 along with this program.  If not, see <http://www.gnu.org/licenses/>.
 */
 
-import { NoteTools, ProposedChange } from "@notesnook/core";
+import { isFeatureAvailable } from "@notesnook/common";
+import {
+  AppTools,
+  NoteTools,
+  NoteToolsHooks,
+  ProposedChange
+} from "@notesnook/core";
 import { db } from "../../common/db";
 import { desktop } from "../../common/desktop-bridge";
 import { useKeyStore } from "../../interfaces/key-store";
 import { useEditorStore } from "../../stores/editor-store";
 import { logger } from "../../utils/logger";
 import { AITool, logAccess, useAIAccess } from "./access";
+import { SettingsDialog } from "../../dialogs/settings";
 import { ApprovalDialog } from "./approval-dialog";
+import { CLIENTS } from "./clients";
+import { asNotesnookKeepsIt } from "./pictures";
 
 /** With no answer by then, a change isn't made. */
 const TIME_TO_ANSWER = 60_000;
@@ -83,7 +92,7 @@ async function answer({ tool, kind, name, args }: Request) {
   const log = (action: string, notes: { id: string; title: string }[]) =>
     void logAccess({ tool: tool.name, action, notes });
 
-  const tools = new NoteTools(db, profile, tool.name, {
+  const hooks: NoteToolsHooks = {
     currentProfile,
     approve: async (change) => {
       const isAllowed = (await ask(tool, change, until)) && !isLocked();
@@ -103,7 +112,20 @@ async function answer({ tool, kind, name, args }: Request) {
         .some((session) => editor.isEditing(session.id));
     },
     used: log
-  });
+  };
+  const tools = CLIENTS[tool.client]?.isApp
+    ? new AppTools(db, profile, tool.name, {
+        ...hooks,
+        canTurnSyncOff: async () =>
+          (await isFeatureAvailable("syncControls")).isAllowed,
+        prepare: asNotesnookKeepsIt,
+        open: async (noteId) => {
+          await desktop?.integration.bringToFront.query();
+          SettingsDialog.close(); // it would be over the note
+          await useEditorStore.getState().openSession(noteId);
+        }
+      })
+    : new NoteTools(db, profile, tool.name, hooks);
   if (kind === "tools") return tools.definitions();
   return tools.call(name || "", args);
 }

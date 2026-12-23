@@ -277,6 +277,12 @@ test("an AI tool reaches the app however little its client passes on", async () 
   writeLauncher();
   const { stdout } = spawnSync(launcherPath(), { env: {}, encoding: "utf8" });
   expect(stdout.trim()).toBe(`--mcp ${dir}/it's here/notesnook-da/mcp.sock`);
+  // and an app of ours starts it, as the user would
+  const open = spawnSync(launcherPath(), ["--open"], {
+    env: {},
+    encoding: "utf8"
+  });
+  expect(open.stdout).toBe(" \n");
 });
 
 const FAKE_TOR = `

@@ -45,15 +45,18 @@ export function writeLauncher() {
   const at = launcherPath();
   if (!isOurs(at))
     throw new Error(`${at} is there already, and isn't Notesnook DA's.`);
+  const app = process.env.APPIMAGE || process.execPath;
   const run = process.env.APPIMAGE
-    ? `exec ${quote(process.env.APPIMAGE)} --mcp`
-    : `ELECTRON_RUN_AS_NODE=1 exec ${quote(process.execPath)} ${quote(
+    ? `exec ${quote(app)} --mcp`
+    : `ELECTRON_RUN_AS_NODE=1 exec ${quote(app)} ${quote(
         path.join(__dirname, "mcp-relay.js")
       )}`;
+  // for a program that works with the app, and finds that it isn't running
+  const open = `[ "$1" = --open ] && exec ${quote(app)}`;
   mkdirSync(path.dirname(at), { recursive: true });
   const part = `${at}.part`;
   const where = `export NOTESNOOK_MCP_SOCKET=${quote(socketPath())}`;
-  writeFileSync(part, `#!/bin/sh\n${MARK}\n${where}\n${run}\n`);
+  writeFileSync(part, `#!/bin/sh\n${MARK}\n${open}\n${where}\n${run}\n`);
   chmodSync(part, 0o755);
   renameSync(part, at);
 }

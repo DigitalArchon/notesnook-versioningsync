@@ -133,18 +133,18 @@ export function inline(text: string): string {
         }
         const [tag, slash, name] =
           text.slice(i, i + 12).match(/^<(\/?)([a-zA-Z]+)\s?\/?>/) || [];
-        const known = tag && name.toLowerCase();
-        if (known === "br") {
+        const known = name?.toLowerCase();
+        if (tag && known === "br") {
           flush();
           nodes.push("<br>");
           i += tag.length;
           if (text[i] === "\n") i++;
           continue;
         }
-        if (known && Object.hasOwn(TAGS, known)) {
+        if (tag && Object.keys(TAGS).includes(known)) {
           flush();
           const open = slash
-            ? tags.findLast((other) => other.name === known)
+            ? [...tags].reverse().find((other) => other.name === known)
             : undefined;
           if (open)
             wrap(

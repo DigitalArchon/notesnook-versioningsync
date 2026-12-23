@@ -20,7 +20,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 import type Database from "../api/index.js";
 import { EVENTS } from "../common.js";
 import { getId } from "../utils/id.js";
-import { Note } from "../types.js";
+import { ContentItem, Note, Notebook } from "../types.js";
 import { AccessLevel, AccessProfile, NoteAccess } from "./access.js";
 import { markdownToHtml } from "./markdown.js";
 import { noteToMarkdown, rewriteNote } from "./note-rewrite.js";
@@ -42,7 +42,7 @@ export type ProposedChange = {
   after: string;
 };
 
-const MAX_TITLE = 500;
+export const MAX_TITLE = 500;
 
 export type NoteToolsHooks = {
   /** The current tool binding. Missing if the tool was disabled or removed. */
@@ -65,10 +65,15 @@ export type ToolDefinition = {
   };
   annotations: Record<string, boolean>;
 };
-export type ToolResult = { text: string; isError?: boolean };
+export type ToolResult = {
+  text: string;
+  isError?: boolean;
+  /** The same for a program: what an app gets, and no AI tool. */
+  data?: object;
+};
 
 /** An answer for the tool, not a fault of the app. */
-class Refusal extends Error {}
+export class Refusal extends Error {}
 
 const id = {
   type: "string",
@@ -211,15 +216,15 @@ const WRITE_TOOLS: ToolDefinition[] = [
  * doesn't exist for it, in searches, lists, counts or by its id.
  */
 export class NoteTools {
-  private readonly access: NoteAccess;
+  protected readonly access: NoteAccess;
   /** For version labels: the tool's name as letters, digits and dashes. */
   private readonly slug: string;
 
   constructor(
-    private readonly db: Database,
-    private readonly profile: AccessProfile,
+    protected readonly db: Database,
+    protected readonly profile: AccessProfile,
     toolName: string,
-    private readonly hooks: NoteToolsHooks
+    protected readonly hooks: NoteToolsHooks
   ) {
     this.access = new NoteAccess(db, profile);
     this.slug =
@@ -241,49 +246,56 @@ export class NoteTools {
     if (!this.definitions().some((tool) => tool.name === name))
       return { text: `There is no tool ${name}.`, isError: true };
     try {
-      switch (name) {
-        case "search_notes":
-          return await this.search(
-            text(args.query, "query"),
-            count(args.limit),
-            start(args.offset)
-          );
-        case "list_notes":
-          return await this.list(
-            optional(args.notebook),
-            optional(args.tag),
-            count(args.limit),
-            start(args.offset)
-          );
-        case "read_note":
-          return await this.read(text(args.id, "id"), start(args.offset));
-        case "list_notebooks":
-          return await this.listNotebooks();
-        case "list_tags":
-          return await this.listTags();
-        case "create_note":
-          return await this.create(
-            text(args.title, "title").slice(0, MAX_TITLE),
-            text(args.markdown, "markdown"),
-            optional(args.notebook)
-          );
-        case "append_to_note":
-          return await this.change(
-            text(args.id, "id"),
-            text(args.markdown, "markdown"),
-            "append"
-          );
-        default:
-          return await this.change(
-            text(args.id, "id"),
-            text(args.markdown, "markdown"),
-            "update",
-            optional(args.title)
-          );
-      }
+      return await this.answer(name, args);
     } catch (e) {
       if (e instanceof Refusal) return { text: e.message, isError: true };
       throw e;
+    }
+  }
+
+  protected async answer(
+    name: string,
+    args: Record<string, unknown>
+  ): Promise<ToolResult> {
+    switch (name) {
+      case "search_notes":
+        return await this.search(
+          text(args.query, "query"),
+          count(args.limit),
+          start(args.offset)
+        );
+      case "list_notes":
+        return await this.list(
+          optional(args.notebook),
+          optional(args.tag),
+          count(args.limit),
+          start(args.offset)
+        );
+      case "read_note":
+        return await this.read(text(args.id, "id"), start(args.offset));
+      case "list_notebooks":
+        return await this.listNotebooks();
+      case "list_tags":
+        return await this.listTags();
+      case "create_note":
+        return await this.create(
+          text(args.title, "title").slice(0, MAX_TITLE),
+          text(args.markdown, "markdown"),
+          optional(args.notebook)
+        );
+      case "append_to_note":
+        return await this.change(
+          text(args.id, "id"),
+          text(args.markdown, "markdown"),
+          "append"
+        );
+      default:
+        return await this.change(
+          text(args.id, "id"),
+          text(args.markdown, "markdown"),
+          "update",
+          optional(args.title)
+        );
     }
   }
 
@@ -399,18 +411,14 @@ export class NoteTools {
     body: string,
     notebookName?: string
   ): Promise<ToolResult> {
-    const notebook = notebookName
-      ? await this.findNotebook(notebookName)
-      : undefined;
-    const level = notebook
-      ? (await this.access.notebookLevels([notebook.id])).get(notebook.id) ??
-        this.profile.everything
-      : this.profile.everything;
-    if ((notebookName && !notebook) || level !== "write")
+    const notebook = await this.placeFor(notebookName);
+    if (notebookName && !notebook)
       throw new Refusal(
-        notebookName
-          ? `There is no notebook "${notebookName}" you can add notes to.`
-          : "You can only add notes to certain notebooks: give one. list_notebooks lists those you can read."
+        `There is no notebook "${notebookName}" you can add notes to.`
+      );
+    if (!notebook && this.profile.everything !== "write")
+      throw new Refusal(
+        "You can only add notes to certain notebooks: give one. list_notebooks lists those you can read."
       );
     await this.allowed({
       kind: "create",
@@ -421,24 +429,7 @@ export class NoteTools {
     });
     const html = markdownToHtml(body) || "<p></p>";
     const noteId = await this.db.transaction(async (tx) => {
-      const current = this.currentProfile();
-      let permission = current.everything;
-      if (notebook) {
-        const target = await tx.notebooks.collection.get(notebook.id);
-        if (
-          !target ||
-          target.type !== "notebook" ||
-          target.title !== notebook.title
-        )
-          throw new Refusal("The notebook changed. Ask again.");
-        const access = new NoteAccess(tx, current);
-        permission =
-          (await access.notebookLevels([notebook.id])).get(notebook.id) ??
-          permission;
-      }
-      if (permission !== "write")
-        throw new Refusal("Access to create notes changed.");
-      this.checkProfile(current);
+      const current = await this.mayStillAddTo(tx, notebook);
       const id = await tx.notes.add({
         title,
         sessionId: this.sessionId(),
@@ -452,6 +443,38 @@ export class NoteTools {
     return { text: `Made the note "${title}". [id: ${noteId}]` };
   }
 
+  /** The notebook of that name or id, if notes may be added to it. */
+  protected async placeFor(nameOrId?: string) {
+    const notebook = nameOrId && (await this.findNotebook(nameOrId));
+    if (!notebook) return;
+    const levels = await this.access.notebookLevels([notebook.id]);
+    if ((levels.get(notebook.id) ?? this.profile.everything) === "write")
+      return notebook;
+  }
+
+  /** Looks again at what was found before the user was asked. */
+  protected async mayStillAddTo(tx: Database, notebook?: Notebook) {
+    const current = this.currentProfile();
+    let permission = current.everything;
+    if (notebook) {
+      const target = await tx.notebooks.collection.get(notebook.id);
+      if (
+        !target ||
+        target.type !== "notebook" ||
+        target.title !== notebook.title
+      )
+        throw new Refusal("The notebook changed. Ask again.");
+      const access = new NoteAccess(tx, current);
+      permission =
+        (await access.notebookLevels([notebook.id])).get(notebook.id) ??
+        permission;
+    }
+    if (permission !== "write")
+      throw new Refusal("Access to create notes changed.");
+    this.checkProfile(current);
+    return current;
+  }
+
   private async change(
     noteId: string,
     body: string,
@@ -460,7 +483,7 @@ export class NoteTools {
   ): Promise<ToolResult> {
     const note = await this.note(noteId, "write");
     const original = await this.db.content.findByNoteId(noteId);
-    const data = original?.data || "";
+    const data = original && !original.locked ? original.data : "";
     const before = await noteToMarkdown(data);
     if (
       kind === "update" &&
@@ -502,16 +525,7 @@ export class NoteTools {
           "The note has changed meanwhile. Read it again first."
         );
 
-      if (
-        !content ||
-        !(await isInHistory(tx, noteId, content.data, current.title))
-      )
-        await tx.noteHistory.add(getId(), {
-          noteId,
-          title: current.title,
-          type: content?.type ?? "tiptap",
-          data: content?.data ?? "<p></p>"
-        });
+      await this.keepAsVersion(tx, current, content);
       this.checkProfile(profile, noteId);
       await tx.notes.add({
         id: noteId,
@@ -521,12 +535,7 @@ export class NoteTools {
       });
       this.checkProfile(profile, noteId);
     });
-    // an open editor takes it in as it does what sync brings
-    for (const item of [
-      await this.db.notes.note(noteId),
-      await this.db.content.findByNoteId(noteId)
-    ])
-      if (item) this.db.eventManager.publish(EVENTS.syncItemMerged, item, true);
+    await this.showInEditor(noteId);
     this.hooks.used(kind === "append" ? "added to" : "changed", [
       { id: noteId, title }
     ]);
@@ -535,7 +544,32 @@ export class NoteTools {
     };
   }
 
-  private currentProfile() {
+  /** What the note is before a change, if its history doesn't have that yet. */
+  protected async keepAsVersion(
+    tx: Database,
+    note: Note,
+    content?: ContentItem
+  ) {
+    if (content && (await isInHistory(tx, note.id, content.data, note.title)))
+      return;
+    await tx.noteHistory.add(getId(), {
+      noteId: note.id,
+      title: note.title,
+      type: content?.type ?? "tiptap",
+      data: content?.data ?? "<p></p>"
+    });
+  }
+
+  /** An open editor takes a change in as it does what sync brings. */
+  protected async showInEditor(noteId: string) {
+    for (const item of [
+      await this.db.notes.note(noteId),
+      await this.db.content.findByNoteId(noteId)
+    ])
+      if (item) this.db.eventManager.publish(EVENTS.syncItemMerged, item, true);
+  }
+
+  protected currentProfile() {
     const current = this.hooks.currentProfile
       ? this.hooks.currentProfile()
       : this.profile;
@@ -548,7 +582,7 @@ export class NoteTools {
     return current;
   }
 
-  private checkProfile(profile: AccessProfile, noteId?: string) {
+  protected checkProfile(profile: AccessProfile, noteId?: string) {
     if (this.currentProfile() !== profile)
       throw new Refusal("The access profile changed. Ask again.");
     if (noteId && this.hooks.isBusy(noteId))
@@ -557,13 +591,13 @@ export class NoteTools {
       );
   }
 
-  private async allowed(change: ProposedChange) {
+  protected async allowed(change: ProposedChange) {
     if (this.profile.askFirst && !(await this.hooks.approve(change)))
       throw new Refusal("The user didn't allow this change.");
   }
 
   /** A note the tool may use so, or the same answer as for none at all. */
-  private async note(noteId: string, need: AccessLevel): Promise<Note> {
+  protected async note(noteId: string, need: AccessLevel): Promise<Note> {
     const level = await this.access.level(noteId);
     const note =
       level && level !== "none" && (await this.db.notes.note(noteId));
@@ -585,7 +619,7 @@ export class NoteTools {
     return { notes, total: readable.length };
   }
 
-  private async newestFirst(ids?: string[]) {
+  protected async newestFirst(ids?: string[]) {
     if (ids && !ids.length) return [];
     const rows = await this.db
       .sql()
@@ -598,13 +632,13 @@ export class NoteTools {
     return rows.map((row) => row.id);
   }
 
-  private async findNotebook(nameOrId: string) {
+  protected async findNotebook(nameOrId: string) {
     return (await this.db.notebooks.all.items()).find(
       (n) => n.id === nameOrId || same(n.title, nameOrId)
     );
   }
 
-  private async markdown(note: Note) {
+  protected async markdown(note: Note) {
     const content = await this.db.content.findByNoteId(note.id);
     return content && !content.locked ? noteToMarkdown(content.data) : "";
   }
@@ -644,7 +678,7 @@ export class NoteTools {
     return `${at ? "…" : ""}${part}${at + SNIPPET < body.length ? "…" : ""}`;
   }
 
-  private sessionId = () => `ai-${this.slug}-${Date.now()}.${getId()}`;
+  protected sessionId = () => `ai-${this.slug}-${Date.now()}.${getId()}`;
 }
 
 /** The AI tool a version was made by, if it was one: its name in small letters. */
@@ -654,7 +688,7 @@ export function toolOfSession(sessionId: string) {
     .replace(/-/g, " ");
 }
 
-const same = (a: string, b: string) =>
+export const same = (a: string, b: string) =>
   a.trim().toLowerCase() === b.trim().toLowerCase();
 const count = (value: unknown) =>
   Math.min(MAX_NOTES, Math.max(1, Math.floor(Number(value)) || 10));
@@ -668,9 +702,9 @@ function whichOf(offset: number, shown: number, total: number) {
   const next = last < total ? ` For the next ones, use offset ${last}.` : "";
   return `\n\n(These are ${offset + 1} to ${last} of ${total}.${next})`;
 }
-const optional = (value: unknown) =>
+export const optional = (value: unknown) =>
   typeof value === "string" && value.trim() ? value.trim() : undefined;
-function text(value: unknown, name: string) {
+export function text(value: unknown, name: string) {
   if (typeof value !== "string" || !value.trim())
     throw new Refusal(`"${name}" is missing.`);
   return name === "markdown" ? value : value.trim();

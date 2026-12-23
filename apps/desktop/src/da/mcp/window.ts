@@ -18,6 +18,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 */
 
 import { TypedEmitter } from "./emitter";
+import { Answer } from "./protocol";
 import { mcpSettings, MCPTool } from "./store";
 
 /**
@@ -99,11 +100,11 @@ export function backendFor(toolId: string) {
           isError: true
         };
       calls.set(toolId, [...recent, now]);
-      const isChange = /^(create|append|update)/.test(name);
+      const isChange = /^(create|append|update|save)/.test(name);
       return (await ask(
         { tool, kind: "call", name, args },
         isChange ? LIMIT_FOR_CHANGES : LIMIT
-      )) as { text: string; isError?: boolean };
+      )) as Answer;
     }
   };
 }

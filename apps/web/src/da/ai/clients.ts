@@ -41,6 +41,16 @@ const entry = ({ command, key }: Access) => ({
 const mcpServers = (access: Access) =>
   JSON.stringify({ mcpServers: { notesnook: entry(access) } }, null, 2);
 
+const app = (name: string) => ({
+  name,
+  isApp: true,
+  setup: ({ key }: Access): Setup => ({
+    how: `In ${name}'s settings, choose Notesnook and paste this key:`,
+    copy: [{ text: key }],
+    note: `If its settings have no such page, ${name} needs an update first.`
+  })
+});
+
 /**
  * How each AI tool is told of the app, from its own docs (looked up
  * 2026-12-22). They change: "Other" has everything a tool could need.
@@ -52,9 +62,13 @@ export const CLIENTS: Record<
     /** In the list of tools, where the name alone doesn't say enough. */
     title?: string;
     isHttp?: boolean;
+    /** Gets what an app needs, not an AI: see core's app-tools. */
+    isApp?: boolean;
     setup: (access: Access) => Setup;
   }
 > = {
+  "da-assistant": app("DA Assistant"),
+  "da-toolkit": app("DA Toolkit"),
   "claude-code": {
     name: "Claude Code",
     setup: ({ command, key }) => ({
