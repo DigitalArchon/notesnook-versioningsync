@@ -197,3 +197,40 @@ test("restoring an encrypted version leaves a note unlocked that was unlocked fo
   });
   expect(await texts(a, NOTE)).toContain("once locked");
 });
+
+test("a version that couldn't be restored isn't put into the note later", async () => {
+  const {
+    all: [a]
+  } = await computers(1);
+  await type(a, "0", "base");
+  await a.db.vault.create("old");
+  await a.db.vault.add(NOTE);
+  pass(MINUTE);
+  await edit(a, "1", "one");
+  pass(MINUTE);
+  await edit(a, "2", "two");
+  const shown = await look(a, `${NOTE}_1`);
+  const decrypted = await a.db.vault.decryptContent(shown as any);
+  const restore = () =>
+    a.db.noteHistory.restore(`${NOTE}_1`, { ...shown, decrypted });
+
+  // the text of a new password is here, the vault isn't yet
+  const content = (await a.db.content.findByNoteId(NOTE))!;
+  const data = await a.db
+    .storage()
+    .encrypt({ password: "new" }, JSON.stringify(p("two")));
+  const date = { dateModified: Date.now(), dateEdited: Date.now() };
+  await a.db.content.collection.put([{ ...content, ...date, data } as any]);
+  await expect(restore()).rejects.toThrow("ERR_OTHER_PASSWORD");
+  const key = await a.db
+    .storage()
+    .encrypt({ password: "new" }, "svvaads1212#2123");
+  const vault = (await a.db.vaults.default())!;
+  await a.db.vaults.collection.put([{ ...vault, key }]);
+  await expect(restore()).rejects.toThrow("ERR_VAULT_LOCKED");
+
+  await a.db.vault.unlock("new");
+  expect((await inVault(a, "old", "new")).text).toBe("new: two");
+  await restore();
+  expect((await inVault(a, "old", "new")).text).toBe("new: one");
+});

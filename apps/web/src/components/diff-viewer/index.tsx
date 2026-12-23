@@ -63,6 +63,8 @@ async function restoreVersion(
       "error",
       message === VAULT_ERRORS.noVault
         ? "There is no vault to open this version with. Unlock it here with its password first."
+        : message === VAULT_ERRORS.otherPassword
+        ? "Nothing was restored: the note's present text doesn't open with the vault's password. If that was changed on another device, wait for sync to bring the change, unlock the vault with the new password and restore again. If that doesn't help, take the note out of the vault with the password it opens with first."
         : message
     );
     return false;

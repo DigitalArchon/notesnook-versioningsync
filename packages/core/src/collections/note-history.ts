@@ -300,7 +300,11 @@ export class NoteHistory implements ICollection {
     if (isRestored) return;
 
     if (!this.db.vault.unlocked) throw new Error(VAULT_ERRORS.vaultLocked);
-    await this.db.vault.save({ id, sessionId: newSession, content: text });
+    await this.db.vault.saveOrFail({
+      id,
+      sessionId: newSession,
+      content: text
+    });
     if (title) await this.db.notes.add({ id, sessionId: newSession, title });
   }
 

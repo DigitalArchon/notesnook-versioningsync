@@ -21,35 +21,44 @@ import type Database from "../api/index.js";
 import type { KeptEdit } from "../api/vault.js";
 import { isCipher } from "../utils/crypto.js";
 import { getId } from "../utils/id.js";
+import { keepInHistory } from "./received-history.js";
 
 /**
- * Saves an edit that had to wait for the vault to be unlocked, to the note. If
- * that was edited elsewhere since, its text stays, and the edit becomes a
- * version of it instead.
+ * Saves an edit that had to wait for the vault to be unlocked. If it is the
+ * latest it goes to the note, whose present text, be it from another device,
+ * is then a version. If the note was edited elsewhere since, it is the other
+ * way round.
  */
-export async function saveKeptEdit(db: Database, edit: KeptEdit) {
-  const { id, sessionId, content, date } = edit;
-  if (!(await db.notes.note(id))) return;
+export async function saveKeptEdit(
+  db: Database,
+  { id, sessionId, content, date }: KeptEdit,
+  isLatest: boolean
+) {
+  const note = await db.notes.note(id);
+  if (!note) return;
   const current = await db.content.findByNoteId(id);
-  if (current && current.dateEdited > date) {
-    const { type } = content;
-    const data = current.locked
-      ? await db.vault.encryptVersion(content)
-      : content.data;
-    return await db.transaction(async (tx) => {
-      const version = await tx.noteHistory.add(getId(), {
-        noteId: id,
-        type,
-        data,
-        locked: isCipher(data)
-      });
-      const session = await tx.noteHistory.session(version);
-      await tx.noteHistory.collection.put([
-        { ...session!, dateCreated: date, dateModified: date }
-      ]);
-    });
+  if (isLatest) {
+    if (current) await keepInHistory(db, current, note.title);
+    const edit = { id, sessionId: sessionId || getId(), content };
+    if (current?.locked) await db.vault.saveOrFail(edit);
+    else await db.notes.add(edit);
+    return;
   }
-  if (current?.locked)
-    await db.vault.save({ id, sessionId: sessionId || getId(), content });
-  else await db.notes.add({ id, sessionId, content });
+
+  const { type } = content;
+  const data = current?.locked
+    ? await db.vault.encryptVersion(id, content)
+    : content.data;
+  await db.transaction(async (tx) => {
+    const version = await tx.noteHistory.add(getId(), {
+      noteId: id,
+      type,
+      data,
+      locked: isCipher(data)
+    });
+    const session = await tx.noteHistory.session(version);
+    await tx.noteHistory.collection.put([
+      { ...session!, dateCreated: date, dateModified: date }
+    ]);
+  });
 }

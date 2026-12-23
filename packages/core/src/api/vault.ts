@@ -30,7 +30,9 @@ import { saveKeptEdit } from "../da/kept-edits.js";
 export const VAULT_ERRORS = {
   noVault: "ERR_NO_VAULT",
   vaultLocked: "ERR_VAULT_LOCKED",
-  wrongPassword: "ERR_WRONG_PASSWORD"
+  wrongPassword: "ERR_WRONG_PASSWORD",
+  /** DA fork: the note's text needs one that the vault doesn't have here yet. */
+  otherPassword: "ERR_OTHER_PASSWORD"
 };
 
 /** DA fork */
@@ -43,6 +45,12 @@ export type KeptEdit = {
 
 /** DA fork: the vault got another key while something was being encrypted. */
 class KeyChangedError extends Error {}
+/** DA fork: what would be overwritten hasn't been seen to open with its key. */
+class UnknownTextError extends Error {
+  constructor(readonly data: Cipher<"base64">) {
+    super();
+  }
+}
 
 export default class Vault {
   private vaultPassword?: string;
@@ -55,9 +63,12 @@ export default class Vault {
   /**
    * DA fork: edits that couldn't be saved as the vault was locked, by note. The
    * password having been changed on another device locks it in the middle of
-   * one. They are saved once it is open, and only ever kept in memory.
+   * one. They are saved once it is open, and only ever kept in memory. There is
+   * one for each session of the editor: a later one can be of another text.
    */
-  private readonly kept = new Map<string, KeptEdit>();
+  private readonly kept = new Map<string, KeptEdit[]>();
+  /** DA fork: the locked text last seen to open with the vault's password. */
+  private readonly opened = new Map<string, string>();
 
   private get password() {
     return this.vaultPassword;
@@ -91,6 +102,7 @@ export default class Vault {
     db.eventManager.subscribe(EVENTS.userLoggedOut, () => {
       this.password = undefined;
       this.kept.clear();
+      this.opened.clear();
     });
   }
 
@@ -141,16 +153,36 @@ export default class Vault {
     return this.kept.has(noteId);
   }
 
-  private async saveKept() {
-    for (const edit of [...this.kept.values()]) {
-      this.kept.delete(edit.id);
-      try {
-        await saveKeptEdit(this.db, edit);
-      } catch (e) {
-        logger.error(e, "Couldn't save an edit from before the vault locked");
-        if (!this.kept.has(edit.id)) this.kept.set(edit.id, edit);
+  private keep(edit: KeptEdit) {
+    const others = (this.kept.get(edit.id) || []).filter(
+      (other) => other.sessionId !== edit.sessionId || other.date > edit.date
+    );
+    if (others.some((other) => other.sessionId === edit.sessionId)) return;
+    this.kept.set(
+      edit.id,
+      [...others, edit].sort((a, b) => a.date - b.date)
+    );
+  }
+
+  /** `editedAt`: when a note was last edited, if it has been written since. */
+  private async saveKept(noteIds = [...this.kept.keys()], editedAt?: number) {
+    for (const id of noteIds) {
+      const latest = editedAt ?? (await this.lastEdited(id));
+      const edits = this.kept.get(id) || [];
+      this.kept.delete(id);
+      for (const edit of edits) {
+        try {
+          await saveKeptEdit(this.db, edit, edit.date >= latest);
+        } catch (e) {
+          logger.error(e, "Couldn't save an edit from before the vault locked");
+          this.keep(edit);
+        }
       }
     }
+  }
+
+  private async lastEdited(noteId: string) {
+    return (await this.db.content.findByNoteId(noteId))?.dateEdited || 0;
   }
 
   async changePassword(oldPassword: string, newPassword: string) {
@@ -228,9 +260,12 @@ export default class Vault {
    * Permanently unlocks (remove from vault) a note
    */
   async remove(noteId: string, password: string) {
+    const editedAt = await this.lastEdited(noteId);
     await this.unlockNote(noteId, password, true);
 
     await this.db.relations.to({ id: noteId, type: "note" }, "vault").unlink();
+    // DA fork: what was typed before the vault locked goes along
+    await this.saveKept([noteId], editedAt);
   }
 
   /**
@@ -271,16 +306,25 @@ export default class Vault {
     id: string;
   }) {
     if (!note) return;
-    // roll over erase timer
-    this.startEraser();
     const { id, sessionId, content } = note;
     try {
-      return await this.lockNote(note);
+      return await this.saveOrFail(note);
     } catch (e) {
-      if (content && (e as Error).message === VAULT_ERRORS.vaultLocked)
-        this.kept.set(id, { id, sessionId, content, date: Date.now() });
+      const { vaultLocked, otherPassword } = VAULT_ERRORS;
+      if (
+        content &&
+        [vaultLocked, otherPassword].includes((e as Error).message)
+      )
+        this.keep({ id, sessionId, content, date: Date.now() });
       throw e;
     }
+  }
+
+  /** DA fork: the same, but what can't be saved now isn't saved later either. */
+  async saveOrFail(note: Parameters<Vault["save"]>[0]) {
+    // roll over erase timer
+    this.startEraser();
+    return await this.lockNote(note);
   }
 
   async exists(vaultKey?: Cipher<"base64">) {
@@ -290,32 +334,64 @@ export default class Vault {
 
   // Private & internal methods
 
-  private async getVaultPassword() {
+  private async getVaultPassword(): Promise<string> {
+    return (await this.getOpenedKey()).password;
+  }
+
+  /** DA fork: the password, and the vault's key that it was seen to open. */
+  private async getOpenedKey(): Promise<{ password: string; key: string }> {
     const vaultKey = await this.getKey();
     if (!vaultKey || !(await this.exists(vaultKey))) {
       throw new Error(VAULT_ERRORS.noVault);
     }
 
-    if (!this.password || !this.password.length) {
+    const { password } = this;
+    if (!password || !password.length) {
       throw new Error(VAULT_ERRORS.vaultLocked);
     }
 
-    // DA fork: the password may have been changed on another device since
+    // the password may have been changed on another device since
     if (vaultKey.cipher !== this.openedKey) {
-      try {
-        await this.checkPassword(this.password);
-      } catch {
+      const isRight = await this.opens(vaultKey, password);
+      // it was unlocked with another one, or locked, during that
+      if (this.password !== password) return await this.getOpenedKey();
+      if (!isRight) {
         await this.lock();
         throw new Error(VAULT_ERRORS.vaultLocked);
       }
+      this.openedKey = vaultKey.cipher;
     }
 
-    return this.password;
+    return { password, key: vaultKey.cipher };
   }
 
-  /** DA fork: with the vault's password, for a version that isn't the note's. */
-  async encryptVersion(content: NoteContent<false>) {
-    return this.encrypt(content, await this.getVaultPassword());
+  private async opens(data: Cipher<"base64">, password: string) {
+    try {
+      await this.db.storage().decrypt({ password }, data);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  /** DA fork: for a version of a locked note that isn't the note's own text. */
+  async encryptVersion(noteId: string, content: NoteContent<false>) {
+    const password = await this.getVaultPassword();
+    const current = await this.db.content.findByNoteId(noteId);
+    if (current?.locked) await this.checkText(noteId, current.data, password);
+    return this.encrypt(content, password);
+  }
+
+  /** DA fork: a note's locked text has to open with the vault's password. */
+  private async checkText(
+    noteId: string,
+    data: Cipher<"base64">,
+    password: string
+  ) {
+    if (this.opened.get(noteId) === data.cipher) return;
+    if (!(await this.opens(data, password)))
+      throw new Error(VAULT_ERRORS.otherPassword);
+    this.opened.set(noteId, data.cipher);
   }
 
   private encrypt(content: NoteContent<false>, password: string) {
@@ -344,6 +420,10 @@ export default class Vault {
    * DA fork: nothing is written with a password the vault no longer has. If it
    * was changed on another device during this, it is done again with the new
    * one, or fails as the vault has to be unlocked with that first.
+   *
+   * Sync brings the notes before the vault. Between the two, a text that this
+   * password doesn't open tells of the change, and is left alone: a note saved
+   * with the old password would open on no device once the vault is here.
    */
   private async lockNote(item: {
     content?: NoteContent<false>;
@@ -352,11 +432,13 @@ export default class Vault {
   }) {
     return await this.saving.runExclusive(async () => {
       while (true) {
-        const password = await this.getVaultPassword();
+        const { password, key } = await this.getOpenedKey();
         try {
-          return await this.encryptNote(item, password);
+          return await this.encryptNote(item, password, key);
         } catch (e) {
-          if (!(e instanceof KeyChangedError)) throw e;
+          if (e instanceof UnknownTextError)
+            await this.checkText(item.id, e.data, password);
+          else if (!(e instanceof KeyChangedError)) throw e;
         }
       }
     });
@@ -368,7 +450,8 @@ export default class Vault {
       sessionId?: string;
       id: string;
     },
-    password: string
+    password: string,
+    openedKey: string
   ) {
     const vault = await this.db.vaults.default();
     if (!vault) throw new Error(VAULT_ERRORS.noVault);
@@ -407,7 +490,10 @@ export default class Vault {
     const dateEdited = Date.now();
     await this.db.transaction(async (tx) => {
       const key = (await tx.vaults.default())?.key;
-      if (key?.cipher !== this.openedKey) throw new KeyChangedError();
+      if (key?.cipher !== openedKey) throw new KeyChangedError();
+      const current = encrypted && (await tx.content.findByNoteId(id));
+      if (current?.locked && current.data.cipher !== this.opened.get(id))
+        throw new UnknownTextError(current.data);
 
       await tx.notes.add({
         id,
@@ -429,6 +515,7 @@ export default class Vault {
         type: "note"
       });
     });
+    if (encrypted) this.opened.set(id, encrypted.cipher);
 
     return id;
   }
