@@ -18,7 +18,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 */
 
 import { TypedEmitter } from "./emitter";
-import { Answer } from "./protocol";
+import { Answer, NotReady } from "./protocol";
 import { mcpSettings, MCPTool } from "./store";
 
 /**
@@ -46,17 +46,22 @@ const waiting = new Map<
 const calls = new Map<string, number[]>();
 let nextId = 1;
 
-export function answerWindowRequest(id: number, result: any, error?: string) {
+export function answerWindowRequest(
+  id: number,
+  result: any,
+  error?: string,
+  isLocked?: boolean
+) {
   const call = waiting.get(id);
   if (!call) return;
-  if (error) call.reject(new Error(error));
+  if (error) call.reject(isLocked ? new NotReady(error) : new Error(error));
   else call.resolve(result);
 }
 
 function ask(request: Omit<WindowRequest, "id">, limit: number) {
   if (!windowRequests.hasListeners)
     return Promise.reject(
-      new Error("Notesnook is still starting, or is locked. Open it first.")
+      new NotReady("Notesnook is still starting, or is locked. Open it first.")
     );
   const id = nextId++;
   return new Promise<any>((resolve, reject) => {

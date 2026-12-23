@@ -46,6 +46,10 @@ type Message = {
   params?: any;
 };
 
+/** Not a fault: the app has to be unlocked first, or has only just been started. */
+export class NotReady extends Error {}
+const NOT_READY = -32001;
+
 const error = (id: Message["id"], code: number, message: string) => ({
   jsonrpc: "2.0",
   id: id ?? null,
@@ -128,7 +132,11 @@ export async function handleText(
     try {
       return await handleMessage(message as Message, backend, serverVersion);
     } catch (e) {
-      return error((message as Message)?.id, -32603, (e as Error).message);
+      return error(
+        (message as Message)?.id,
+        e instanceof NotReady ? NOT_READY : -32603,
+        (e as Error).message
+      );
     }
   };
   if (!Array.isArray(parsed)) {

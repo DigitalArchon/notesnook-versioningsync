@@ -164,7 +164,8 @@ const markdown = { type: "string", description: "The text, as Markdown" };
 const WRITE_TOOLS: ToolDefinition[] = [
   {
     name: "create_note",
-    description: "Make a new note. The user may be asked to allow it first.",
+    description:
+      "Make a new note, if the user has allowed you to. They may be asked again first.",
     inputSchema: {
       type: "object",
       properties: {
@@ -182,7 +183,7 @@ const WRITE_TOOLS: ToolDefinition[] = [
   {
     name: "append_to_note",
     description:
-      "Add text to the end of a note. The user may be asked to allow it first.",
+      "Add text to the end of a note, if the user has allowed you to change it. They may be asked again first.",
     inputSchema: {
       type: "object",
       properties: { id, markdown },
@@ -193,7 +194,7 @@ const WRITE_TOOLS: ToolDefinition[] = [
   {
     name: "update_note",
     description:
-      "Replace the whole text of a note, and its title if given. Read the note first, and keep what should stay. The user may be asked to allow it first.",
+      "Replace the whole text of a note, and its title if given. Read the note first, and keep what should stay. Works on notes the user has allowed you to change, and they may be asked again first.",
     inputSchema: {
       type: "object",
       properties: {
@@ -235,8 +236,12 @@ export class NoteTools {
         .slice(0, 32) || "tool";
   }
 
+  /**
+   * All of them, whatever the profile allows now: many AI tools ask for this
+   * list once, and wouldn't learn that the user has allowed changes since.
+   */
   definitions(): ToolDefinition[] {
-    return this.access.canWrite ? [...READ_TOOLS, ...WRITE_TOOLS] : READ_TOOLS;
+    return [...READ_TOOLS, ...WRITE_TOOLS];
   }
 
   async call(
@@ -257,6 +262,10 @@ export class NoteTools {
     name: string,
     args: Record<string, unknown>
   ): Promise<ToolResult> {
+    if (!this.access.canWrite && WRITE_TOOLS.some((tool) => tool.name === name))
+      throw new Refusal(
+        "The user hasn't allowed you to add or change notes. They can, in Notesnook: AI access, in the menu of a note or notebook."
+      );
     switch (name) {
       case "search_notes":
         return await this.search(
@@ -603,7 +612,9 @@ export class NoteTools {
       level && level !== "none" && (await this.db.notes.note(noteId));
     if (!note) throw new Refusal(`There is no note with the id ${noteId}.`);
     if (need === "write" && level !== "write")
-      throw new Refusal("You can read this note, but not change it.");
+      throw new Refusal(
+        "You can read this note, but not change it. The user can allow that in Notesnook: AI access, in the note's menu."
+      );
     return note;
   }
 

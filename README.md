@@ -30,8 +30,8 @@ turn them on:
   either through any folder you share between them ([DA Drive](https://github.com/DigitalArchon/DADrive),
   Syncthing, Dropbox, a network share), or directly from one to the other through Tor, with nothing else to
   install or set up. All of them have to be signed in to the same Notesnook account;
-- **Local access for AI tools (MCP):** Claude Code, Claude Desktop, Cursor, VS Code, Jan, LM Studio, Cherry
-  Studio, Open WebUI and others can work with the notes you choose, down to single ones, and no others. Notes in
+- **Local access for AI tools (MCP):** Claude Code, Claude Desktop, Cursor, VS Code, Jan, Lumo Desktop, LM Studio,
+  Cherry Studio, Open WebUI and others can work with the notes you choose, down to single ones, and no others. Notes in
   the vault and the trash are never given. By default you are asked before each change, and the app lists which
   tool used which notes. Earlier titles and text can be restored while their versions are in history. The access
   profiles, which say what a tool may do, can go to your other computers with the version history. The app itself

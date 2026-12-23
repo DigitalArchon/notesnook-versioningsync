@@ -127,6 +127,20 @@ export const CLIENTS: Record<
       copy: [{ text: mcpServers(access) }]
     })
   },
+  lumo: {
+    name: "Lumo",
+    title: "Lumo Desktop",
+    setup: ({ command, key }) => ({
+      how: "In Lumo's settings, Connectors, press Add MCP server…, fill in these and press Add server. Leave its other fields empty:",
+      copy: [
+        { label: "ID", text: "notesnook" },
+        { label: "Display name", text: "Notesnook" },
+        { label: "Command", text: command },
+        { label: "Secret environment", text: `${KEY}=${key}` }
+      ],
+      note: "Lumo asks you before it uses a connector you added yourself. Allow it there within a minute. For a change to a note, Notesnook then asks as well, and shows you what would change."
+    })
+  },
   "open-webui": {
     name: "Open WebUI",
     isHttp: true,

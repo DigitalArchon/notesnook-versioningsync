@@ -35,8 +35,11 @@ import { ApprovalDialog } from "./approval-dialog";
 import { CLIENTS } from "./clients";
 import { asNotesnookKeepsIt } from "./pictures";
 
-/** With no answer by then, a change isn't made. */
-const TIME_TO_ANSWER = 60_000;
+/**
+ * With no answer by then, a change isn't made. Many AI tools give a call up
+ * after a minute, whatever becomes of it, so they are told before that.
+ */
+const TIME_TO_ANSWER = 50_000;
 
 const LOCKED = "Notesnook is locked. The user has to unlock it first.";
 const isLocked = () => useKeyStore.getState().isLocked;
@@ -67,7 +70,8 @@ export function answerAITools() {
         await desktop?.da.mcp.answer.mutate({
           id: request.id,
           result: null,
-          error: (e as Error).message
+          error: (e as Error).message,
+          isLocked: isLocked()
         });
       }
     }

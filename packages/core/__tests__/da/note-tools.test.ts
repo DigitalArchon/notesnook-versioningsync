@@ -243,16 +243,15 @@ test("a list or a search says how many there are, of those it may read", async (
     expect((await t.call("list_notes", { offset })).text).toContain(" of 30.");
 });
 
-test("tools that write are only there for a profile that may", async () => {
+test("tools that write only work for a profile that may", async () => {
   const id = await add("Trip");
   const names = (p: AccessProfile) =>
     tools(p)
       .definitions()
       .map((d) => d.name);
-  expect(names(profile("read"))).not.toContain("create_note");
-  expect(names(profile("none", { "notebook:x": "write" }))).toContain(
-    "create_note"
-  );
+  // always the same: many AI tools ask for them once
+  expect(names(profile("read"))).toContain("create_note");
+  expect(names(profile("none"))).toEqual(names(profile("write")));
   for (const name of names(profile("write")))
     expect(name).not.toMatch(/delete|trash|move|lock/);
 
@@ -262,10 +261,16 @@ test("tools that write are only there for a profile that may", async () => {
     isError: true,
     text: expect.stringContaining("not change it")
   });
-  expect(
-    (await tools(profile("read")).call("append_to_note", { id, markdown: "x" }))
-      .isError
-  ).toBe(true);
+  for (const [name, args] of Object.entries({
+    create_note: { title: "New", markdown: "x" },
+    append_to_note: { id, markdown: "x" },
+    update_note: { id, markdown: "x" }
+  }))
+    expect(await tools(profile("read")).call(name, args)).toMatchObject({
+      isError: true,
+      text: expect.stringContaining("hasn't allowed you")
+    });
+  expect(await db.notes.all.count()).toBe(1);
   expect(await body(id)).toBe("<p>About Trip.</p>");
 });
 

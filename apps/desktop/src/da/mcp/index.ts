@@ -109,10 +109,11 @@ export const mcpRouter = t.router({
       z.object({
         id: z.number(),
         result: z.any(),
-        error: z.string().optional()
+        error: z.string().optional(),
+        isLocked: z.boolean().optional()
       })
     )
     .mutation(({ input }) =>
-      answerWindowRequest(input.id, input.result, input.error)
+      answerWindowRequest(input.id, input.result, input.error, input.isLocked)
     )
 });
