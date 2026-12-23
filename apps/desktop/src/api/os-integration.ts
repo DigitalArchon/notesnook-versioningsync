@@ -40,6 +40,7 @@ import { isFlatpak, isPortable, isSnap } from "../utils";
 import { setupDesktopIntegration } from "../utils/desktop-integration";
 import { setupJumplist } from "../utils/jumplist";
 import { initLocale } from "../utils/locale";
+import { closeWhenSaved } from "../da/closing";
 import { disableCustomDns, enableCustomDns } from "../utils/custom-dns";
 import type { MenuItem as NNMenuItem } from "@notesnook/ui";
 import { platform } from "os";
@@ -147,8 +148,10 @@ export const osIntegrationRouter = t.router({
       setupJumplist();
     }),
   restart: t.procedure.query(() => {
-    app.relaunch();
-    app.exit();
+    void closeWhenSaved(() => {
+      app.relaunch();
+      app.exit();
+    });
   }),
   showNotification: t.procedure
     .input(NotificationOptions)

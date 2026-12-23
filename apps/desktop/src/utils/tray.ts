@@ -22,6 +22,7 @@ import { AssetManager } from "./asset-manager";
 import { isFlatpak } from "./index";
 import { bringToFront } from "./bring-to-front";
 import { bridge } from "../api/bridge";
+import { closeWhenSaved } from "../da/closing";
 import { strings } from "@notesnook/intl";
 
 let tray: Tray | undefined = undefined;
@@ -81,7 +82,7 @@ export function setupTray() {
         : AssetManager.icon("quit", { size: trayIconSize }),
       type: "normal",
       click: () => {
-        app.exit(0);
+        void closeWhenSaved(() => app.exit(0));
       }
     }
   ]);

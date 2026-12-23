@@ -139,7 +139,8 @@ export const backupsRouter = t.router({
     })
 });
 
-app.on("before-quit", () => {
+app.on("before-quit", (event) => {
+  if (event.defaultPrevented) return;
   for (const job of jobs.values()) job.worker.stop();
   jobs.clear();
 });

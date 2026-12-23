@@ -291,7 +291,9 @@ export const sqliteRouter = t.router({
     })
 });
 
-app.on("before-quit", async () => {
+app.on("before-quit", async (event) => {
+  // DA fork: the window saves first
+  if (event.defaultPrevented) return;
   for (const db of Object.values(databases)) {
     try {
       await db.close();

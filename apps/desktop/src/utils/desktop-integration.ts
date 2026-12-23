@@ -35,8 +35,11 @@ export function setupDesktopIntegration(
 
   // when close to system tray is enabled, it becomes nigh impossible
   // to "quit" the app. This is necessary in order to fix that.
-  app.on("before-quit", () =>
-    desktopIntegration.closeToSystemTray ? app.exit(0) : null
+  app.on("before-quit", (event) =>
+    // DA fork: the window saves first
+    desktopIntegration.closeToSystemTray && !event.defaultPrevented
+      ? app.exit(0)
+      : null
   );
 
   globalThis.window?.on("close", (e) => {

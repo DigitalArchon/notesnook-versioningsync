@@ -24,6 +24,7 @@ import { readFile } from "fs/promises";
 import { hostname } from "os";
 import { z } from "zod";
 import { JSONStorage } from "../utils/json-storage";
+import { closeNow } from "./closing";
 import { cancelFolderCalls, folderCall } from "./folder";
 import { mcpRouter } from "./mcp";
 import { peers, torRouter } from "./tor";
@@ -61,6 +62,7 @@ const pack = z.object({
 export const daRouter = t.router({
   mcp: mcpRouter,
   tor: torRouter,
+  closeNow: t.procedure.mutation(closeNow),
   /** This computer's name, and an ID that changes if its disk is copied. */
   computer: t.procedure.query(async () => {
     const id = await readFile("/etc/machine-id", "utf8").catch(() => "");

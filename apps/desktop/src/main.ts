@@ -31,6 +31,7 @@ import { isDevelopment } from "./utils";
 import { registerProtocol, PROTOCOL_URL } from "./utils/protocol";
 import { setupCheckout } from "./utils/checkout";
 import { configureAutoUpdater } from "./utils/autoupdater";
+import { saveBeforeClosing, saveBeforeQuitting } from "./da/closing";
 import { IS_DA_FORK, SPELLCHECK_DICTIONARIES_URL } from "./da/fork";
 import { applyMCPSettings } from "./da/mcp";
 import { mcpSettings } from "./da/mcp/store";
@@ -182,6 +183,8 @@ async function createWindow() {
 
   await AssetManager.loadIcons();
   setupDesktopIntegration(config.desktopSettings);
+  // DA fork: after it, as closing to the tray closes nothing
+  saveBeforeClosing(mainWindow);
 
   mainWindow.webContents.session.setPermissionRequestHandler(
     (webContents, permission, callback) => {
@@ -269,6 +272,7 @@ app.once("ready", async () => {
   if (mcpSettings().isOn) applyMCPSettings();
 });
 
+saveBeforeQuitting();
 app.once("window-all-closed", () => {
   if (process.platform !== "darwin" || MAC_APP_STORE) {
     app.quit();
